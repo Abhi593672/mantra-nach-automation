@@ -1,0 +1,47 @@
+{
+  "_note": "Settings for the Collection Reconciliation System. Change these to match Mantra's real files and rules.",
+
+  "lan_regex": "\\bMC\\d{8}\\b",
+  "utr_regex": "(?<!\\d)\\d{12}(?!\\d)",
+  "date_tolerance_days": 1,
+  "lan_pairing_window_minutes": 30,
+
+  "bank": {
+    "header_must_contain": ["Transaction Remarks", "Deposit Amount"],
+    "columns": {
+      "value_date": ["Value Date"],
+      "txn_date": ["Transaction Date", "Txn Date", "Tran Date"],
+      "remarks": ["Transaction Remarks", "Remarks", "Narration", "Description"],
+      "debit": ["Withdrawal Amount (INR )", "Withdrawal Amount", "Debit", "Withdrawal Amt"],
+      "credit": ["Deposit Amount (INR )", "Deposit Amount", "Credit", "Deposit Amt"]
+    },
+    "collection_remark_prefixes": ["UPI/", "UPI-", "UPI "],
+    "date_formats": ["%d/%m/%Y", "%d-%m-%Y", "%d-%b-%Y", "%d/%m/%y", "%Y-%m-%d"]
+  },
+
+  "allcloud": {
+    "columns": {
+      "lan": ["AgreementNo", "Agreement No", "LAN", "LAN ID", "AssetNo"],
+      "date": ["Received Date", "Receipt Date", "Date"],
+      "amount": ["Received Amount", "Amount", "Receipt Amount"],
+      "utr": ["Voucher Number", "UTR", "Reference No", "UPI Ref"],
+      "mode": ["Channel", "Mode of Payment", "Payment Mode"]
+    },
+    "date_formats": ["%d-%m-%Y", "%d/%m/%Y", "%Y-%m-%d", "%d-%b-%Y"]
+  },
+
+  "upload_template": {
+    "AssetType": "AgreementNo",
+    "Ledger Name": "ICICI Bank(Fixed)",
+    "Payment Type": "EMI",
+    "Mode of Payment": "Bank",
+    "Channel": "UPI",
+    "Upload Status": "ToDo"
+  },
+
+  "ocr": {
+    "success_words": ["completed", "successful", "success", "paid successfully", "payment successful"],
+    "pending_words": ["pending", "processing", "in progress"],
+    "failed_words": ["failed", "declined", "unsuccessful", "reversed"]
+  }
+}
