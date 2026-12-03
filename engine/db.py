@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS processed_refs(key TEXT PRIMARY KEY, session_id TEXT,
 CREATE TABLE IF NOT EXISTS upload_history(utr TEXT PRIMARY KEY, lan TEXT, amount REAL, session_id TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS audit(at TEXT, username TEXT, session_id TEXT, action TEXT, detail TEXT);
 CREATE TABLE IF NOT EXISTS stored_files(path TEXT PRIMARY KEY, data BLOB, at TEXT);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT, by_user TEXT, at TEXT);
 """
 DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
 PG = DATABASE_URL.startswith(('postgres://', 'postgresql://'))
@@ -93,26 +94,47 @@ def conn():
 _ready = False
 
 
+ROLES = ('Accounts', 'Operations', 'Checker', 'Admin')
+FIRST_ADMIN = ('admin', 'Admin@12345')   # created once on an empty database; must be changed at first sign-in
+MAX_FAILS = 5
+
+
+def add_columns(table, cols):
+    """Add columns to an existing table (for databases created by an older version)."""
+    for name, typ in cols:
+        try:
+            with conn() as c:
+                if PG:
+                    c.execute(f'ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {name} {typ}')
+                else:
+                    have = [r[1] for r in c.execute(f'PRAGMA table_info({table})').fetchall()]
+                    if name not in have:
+                        c.execute(f'ALTER TABLE {table} ADD COLUMN {name} {typ}')
+        except Exception:
+            pass
+
+
 def init(default_users=True):
     global _ready
     if _ready:
         return
     with conn() as c:
         c.executescript(SCHEMA)
+    add_columns('users', [('full_name', 'TEXT'), ('must_change', 'INTEGER DEFAULT 0'), ('failed', 'INTEGER DEFAULT 0'), ('last_login', 'TEXT')])
+    with conn() as c:
         if default_users and not c.execute('SELECT 1 FROM users').fetchone():
-            for u, p, r in [('admin', 'admin123', 'Admin'), ('accounts', 'accounts123', 'Accounts'), ('operations', 'ops123', 'Operations')]:
-                add_user(u, p, r, c)
+            add_user(FIRST_ADMIN[0], FIRST_ADMIN[1], 'Admin', c, full_name='Administrator', must_change=1)
     _ready = True
 
 def _hash(pw, salt):
     return hashlib.pbkdf2_hmac('sha256', pw.encode(), salt.encode(), 120000).hex()
 
-def add_user(username, pw, role, c=None):
+def add_user(username, pw, role, c=None, full_name='', must_change=1):
     salt = secrets.token_hex(8)
-    q = 'INSERT INTO users(username,pw_hash,salt,role,active,created_at) VALUES(?,?,?,?,1,?)'
+    q = 'INSERT INTO users(username,pw_hash,salt,role,active,created_at,full_name,must_change,failed) VALUES(?,?,?,?,1,?,?,?,0)'
     def go(cx):
         cx.execute('DELETE FROM users WHERE username=?', (username,))
-        cx.execute(q, (username, _hash(pw, salt), salt, role, now()))
+        cx.execute(q, (username, _hash(pw, salt), salt, role, now(), full_name, must_change))
     if c is not None:
         go(c)
     else:
@@ -120,11 +142,62 @@ def add_user(username, pw, role, c=None):
             go(cx)
 
 def check_login(username, pw):
-    with conn() as c:
-        r = c.execute('SELECT * FROM users WHERE username=? AND active=1', (username,)).fetchone()
-    if r and _hash(pw, r['salt']) == r['pw_hash']:
-        return r['role']
+    """Old helper kept for scripts: returns the role or None."""
+    ok, info = login(username, pw)
+    return info['role'] if ok else None
+
+
+def login(username, pw):
+    """Returns (ok, info). info = {role, must_change} on success, {error} otherwise. Locks after MAX_FAILS wrong passwords."""
+    init()
+    username = (username or '').strip().lower()
+    r = one('SELECT * FROM users WHERE username=?', (username,))
+    if not r:
+        return False, dict(error='Wrong username or password.')
+    if not r['active']:
+        return False, dict(error='This account is disabled. Contact Admin.')
+    fails = r.get('failed') or 0
+    if fails >= MAX_FAILS:
+        return False, dict(error=f'This account is locked after {MAX_FAILS} wrong attempts. Ask Admin to reset the password.')
+    if _hash(pw, r['salt']) != r['pw_hash']:
+        fails += 1
+        execute('UPDATE users SET failed=? WHERE username=?', (fails, username))
+        if fails >= MAX_FAILS:
+            return False, dict(error='This account is now locked. Ask Admin to reset the password.')
+        left = MAX_FAILS - fails
+        return False, dict(error='Wrong username or password.' + (f' {left} attempts left.' if left <= 2 else ''))
+    execute('UPDATE users SET failed=0, last_login=? WHERE username=?', (now(), username))
+    return True, dict(role=r['role'], must_change=bool(r.get('must_change')), name=r.get('full_name') or username)
+
+
+def password_problem(pw, old_pw=None):
+    if len(pw or '') < 10:
+        return 'Use at least 10 characters.'
+    if not re.search(r'[A-Z]', pw) or not re.search(r'[0-9]', pw) or not re.search(r'[^A-Za-z0-9]', pw):
+        return 'Use a capital letter, a number and a symbol.'
+    if old_pw is not None and pw == old_pw:
+        return 'Choose a password different from the temporary one.'
     return None
+
+
+def set_password(username, pw, must_change=0):
+    salt = secrets.token_hex(8)
+    execute('UPDATE users SET pw_hash=?, salt=?, must_change=?, failed=0 WHERE username=?', (_hash(pw, salt), salt, must_change, username))
+
+
+def temp_password():
+    return 'Tmp@' + secrets.token_hex(4) + 'X9'
+
+
+def reset_password(username):
+    """New temporary password (shown once); unlocks the account; must be changed at next sign-in."""
+    pw = temp_password()
+    set_password(username, pw, must_change=1)
+    return pw
+
+
+def set_active(username, active):
+    execute('UPDATE users SET active=? WHERE username=?', (1 if active else 0, username))
 
 def audit(user, session_id, action, detail=''):
     with conn() as c:
@@ -180,3 +253,16 @@ def fetch_file(path):
             with open(path, 'wb') as f:
                 f.write(bytes(r['data']))
     return path
+
+
+def get_setting(key, default=None):
+    init()
+    r = one('SELECT value FROM settings WHERE key=?', (key,))
+    return r['value'] if r else default
+
+
+def set_setting(key, value, user=''):
+    with conn() as c:
+        c.execute('DELETE FROM settings WHERE key=?', (key,))
+        c.execute('INSERT INTO settings VALUES(?,?,?,?)', (key, value, user, now()))
+    audit(user, '', 'Setting changed', f'{key} = {value}')
