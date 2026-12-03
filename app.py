@@ -1,25 +1,26 @@
-"""Mantra Capital - Collection Reconciliation System (UPI)
+"""Mantra Capital - Collection Portal (ICICI NACH upload + UPI reconciliation)
 Run:  streamlit run app.py
 """
-import json, os, tempfile
-from datetime import date, timedelta
+import json, os, tempfile, time
+from datetime import date, datetime, timedelta
 import pandas as pd
 import streamlit as st
-# Database setting: Streamlit Cloud "Secrets" (DATABASE_URL = "postgresql://...") or an environment variable.
+# Settings: Streamlit Cloud "Secrets" (DATABASE_URL = "postgresql://...") or environment variables.
 try:
     if 'DATABASE_URL' in st.secrets and not os.environ.get('DATABASE_URL'):
         os.environ['DATABASE_URL'] = st.secrets['DATABASE_URL']
-    if 'NACH_VOUCHER_BANK' in st.secrets:
-        os.environ['NACH_VOUCHER_BANK'] = st.secrets['NACH_VOUCHER_BANK']
 except Exception:
     pass  # no secrets file: local SQLite
 from engine import db, service, whatsapp, nach
+import ui
 
-st.set_page_config(page_title='Collection Reconciliation | Mantra Capital', page_icon='💠', layout='wide')
+st.set_page_config(page_title='Mantra Capital – Collection Portal', page_icon='💠', layout='wide')
+ui.setup()
 db.init()
 nach.init()
 ROOT = os.path.dirname(os.path.abspath(__file__))
-LOGO = os.path.join(ROOT, 'engine', 'logo.png')
+LOGO = ui.LOGO
+IDLE_MINUTES = 20
 CAN = {
     'upload_bank': ('Accounts', 'Admin'),
     'upload_ac': ('Operations', 'Admin'),
@@ -27,82 +28,194 @@ CAN = {
     'match': ('Operations', 'Admin'),
     'admin': ('Admin',),
 }
-STATUS_ICON = {'OPEN': '🟢 OPEN', 'LOCKED': '🔒 LOCKED', 'MATCHING': '⏳ MATCHING', 'CLOSED': '✅ CLOSED', 'FAILED': '⛔ FAILED'}
-st.markdown("""<style>
-.block-container{padding-top:1.5rem}
-div[data-testid="stMetricValue"]{color:#005E64}
-.small{color:#5d7375;font-size:0.9rem}
-.pill{display:inline-block;padding:2px 10px;border-radius:12px;background:#DCEEEC;color:#005E64;font-weight:600;font-size:0.85rem}
-</style>""", unsafe_allow_html=True)
+STATUS_ICON = {'OPEN': 'Open', 'LOCKED': 'Locked', 'MATCHING': 'Matching…', 'CLOSED': 'Closed', 'FAILED': 'Failed'}
+
+# ------------------------------------------------------------------ navigation and access
+GROUPS = [
+    ('Overview', [('home', 'Home')]),
+    ('ICICI NACH upload', [('NACH · Dashboard', 'Dashboard'), ('NACH · Master Upload', 'LAN master'), ('NACH · ICICI File Upload', 'ICICI file upload'),
+                           ('NACH · Review', 'Review'), ('NACH · Approvals', 'Approvals'), ('NACH · Output Files', 'Output files'), ('NACH · Processing History', 'Processing history')]),
+    ('UPI reconciliation', [('Daily Session', "Today's session"), ('WhatsApp Download', 'WhatsApp payments'), ('Downloaded Payments', 'Screenshots & OCR'),
+                            ('Start Matching', 'Start matching'), ('Results', 'Results'), ('Reports', 'Output files'), ('Session History', 'Session history')]),
+    ('Administration', [('Admin', 'Users, settings & log')]),
+]
+ACCESS = {
+    'Accounts': {'home', 'NACH · Output Files', 'NACH · Processing History', 'Daily Session', 'Results', 'Reports', 'Session History'},
+    'Operations': {'home', 'NACH · Dashboard', 'NACH · Master Upload', 'NACH · ICICI File Upload', 'NACH · Review', 'NACH · Output Files', 'NACH · Processing History',
+                   'Daily Session', 'WhatsApp Download', 'Downloaded Payments', 'Start Matching', 'Results', 'Reports', 'Session History'},
+    'Checker': {'home', 'NACH · Dashboard', 'NACH · Approvals', 'NACH · Output Files', 'NACH · Processing History', 'Results', 'Reports', 'Session History'},
+}
+LABEL = {pid: lbl for _, items in GROUPS for pid, lbl in items}
+UPI_SUB = {'Daily Session': 'Accounts uploads the bank statement; Operations uploads the AllCloud report.',
+           'WhatsApp Download': 'Read the payment screenshots from the collection group for the chosen dates.',
+           'Downloaded Payments': 'Each screenshot with its LAN, UTR, amount and status. Problems are highlighted.',
+           'Start Matching': 'Check the inputs and lock the session. Matching, files and closing are automatic.',
+           'Results': 'Every bank row with its result.', 'Reports': 'Matching File, AllCloud Upload File and Exception File.',
+           'Session History': 'Closed sessions stay read-only with their files and activity log.'}
+
+
+def can_view(role, pid):
+    return role == 'Admin' or pid in ACCESS.get(role, set())
+
+
+def go(pid):
+    st.session_state.page = pid
 
 
 # ------------------------------------------------------------------ login
-def login():
-    c1, c2, c3 = st.columns([1, 1.2, 1])
-    with c2:
-        st.image(LOGO, width=260) if os.path.exists(LOGO) else st.markdown('## Mantra Capital')
-        st.subheader('Collection Reconciliation System')
-        st.caption('UPI payments · daily session-based matching')
+def login_screen():
+    left, gap, right = st.columns([1.1, 0.12, 1])
+    with left:
+        st.markdown(f'''<div class="mc-login-left"><div class="mc-logo">{ui.logo_html(40)}</div>
+<h1>Collection Portal</h1><p>ICICI NACH collection upload and UPI reconciliation, prepared for AllCloud with every step checked and recorded.</p>
+<div class="n"><span>1</span>Upload the ICICI file. The LAN is found automatically.</div>
+<div class="n"><span>2</span>Review, then a second person approves.</div>
+<div class="n"><span>3</span>Download the AllCloud file in the exact 17-column format.</div>
+<p style="font-size:12px;color:#9FC9CB;margin-top:40px">Mantra Capital Ltd · Collection Portal v1.0</p></div>''', unsafe_allow_html=True)
+    with right:
+        st.write('')
+        if st.session_state.get('must_change'):
+            st.subheader('Set your own password')
+            st.caption('This is your first sign-in (or Admin reset your password). Replace the temporary password.')
+            with st.form('pw'):
+                p1 = st.text_input('New password', type='password')
+                p2 = st.text_input('Type it again', type='password')
+                st.caption('At least 10 characters, with a capital letter, a number and a symbol.')
+                if st.form_submit_button('Save and continue', type='primary', width='stretch'):
+                    u = st.session_state.must_change
+                    prob = 'The two passwords are not the same.' if p1 != p2 else db.password_problem(p1, st.session_state.get('tmp_pw'))
+                    if prob:
+                        st.error(prob)
+                    else:
+                        db.set_password(u, p1, must_change=0)
+                        db.audit(u, '', 'Password changed at sign-in')
+                        info = st.session_state.pop('pending_login')
+                        st.session_state.pop('must_change'); st.session_state.pop('tmp_pw', None)
+                        start_session(u, info)
+            return
+        st.subheader('Sign in')
+        st.caption('Use the account created for you by Admin.')
         with st.form('login'):
-            u = st.text_input('Username')
-            p = st.text_input('Password', type='password')
-            if st.form_submit_button('Log in', type='primary', width='stretch'):
-                role = db.check_login(u.strip(), p)
-                if role:
-                    st.session_state.user, st.session_state.role = u.strip(), role
-                    db.audit(u, '', 'Login')
-                    st.rerun()
-                st.error('Wrong username or password.')
+            u = st.text_input('Username', autocomplete='username')
+            p = st.text_input('Password', type='password', autocomplete='current-password')
+            if st.form_submit_button('Sign in', type='primary', width='stretch'):
+                ok, info = db.login(u, p)
+                name = (u or '').strip().lower()
+                if not ok:
+                    db.audit(name or '?', '', 'Sign-in failed', info['error'])
+                    st.error(info['error'])
+                elif info['must_change']:
+                    st.session_state.update(must_change=name, tmp_pw=p, pending_login=info); st.rerun()
+                else:
+                    start_session(name, info)
+        st.caption(f'Forgot your password? Ask Admin to reset it. {db.MAX_FAILS} wrong attempts lock the account; '
+                   f'you are signed out after {IDLE_MINUTES} minutes of no activity.')
+        if db.one("SELECT 1 x FROM users WHERE username='admin' AND must_change=1"):
+            st.info('First start: sign in as **admin** with the temporary password from the README, then create the real users.')
 
 
+def start_session(user, info):
+    st.session_state.update(user=user, role=info['role'], name=info.get('name', user), page='home', last_seen=time.time())
+    db.audit(user, '', 'Signed in')
+    st.rerun()
+
+
+if 'user' in st.session_state and time.time() - st.session_state.get('last_seen', 0) > IDLE_MINUTES * 60:
+    db.audit(st.session_state.user, '', 'Signed out (idle)')
+    st.session_state.clear()
+    st.session_state.idle_msg = True
 if 'user' not in st.session_state:
-    login()
+    if st.session_state.pop('idle_msg', None):
+        st.warning(f'You were signed out after {IDLE_MINUTES} minutes of no activity.')
+    login_screen()
     st.stop()
-
+st.session_state.last_seen = time.time()
 user, role = st.session_state.user, st.session_state.role
 allowed = lambda k: role in CAN[k]
+if not can_view(role, st.session_state.get('page', 'home')):
+    st.session_state.page = 'home'
+page = st.session_state.get('page', 'home')
 
 # ------------------------------------------------------------------ sidebar
 with st.sidebar:
-    st.image(LOGO, width=200) if os.path.exists(LOGO) else st.markdown('### Mantra Capital')
-    st.markdown(f'**{user}** <span class="pill">{role}</span>', unsafe_allow_html=True)
-    module = st.radio('System', ['NACH Collection Upload', 'UPI Reconciliation'], key='module')
-    st.divider()
-    if module == 'NACH Collection Upload':
-        pages = ['NACH · Master Upload', 'NACH · ICICI File Upload', 'NACH · Processing History']
-    else:
-        pages = ['Daily Session', 'WhatsApp Download', 'Downloaded Payments', 'Start Matching', 'Results', 'Reports', 'Session History']
-    if allowed('admin'):
-        pages.append('Admin')
-    page = st.radio('Go to', pages, label_visibility='collapsed')
-    st.divider()
-    sessions = db.rows('SELECT id,status FROM sessions ORDER BY created_at DESC LIMIT 50')
-    ids = [s['id'] for s in sessions]
-    if ids and module == 'UPI Reconciliation':
-        cur = st.session_state.get('sid') if st.session_state.get('sid') in ids else ids[0]
-        st.session_state.sid = st.selectbox('Current session', ids, index=ids.index(cur),
-                                            format_func=lambda i: f"{i}  ·  {next(s['status'] for s in sessions if s['id'] == i)}")
-    if st.button('Log out', width='stretch'):
-        st.session_state.clear(); st.rerun()
+    st.markdown(f'<div class="mc-logo" style="margin:4px 0 6px">{ui.logo_html(30)}</div>', unsafe_allow_html=True)
+    pending = len(nach.runs_with_status('PENDING')) if role in ('Checker', 'Admin') else 0
+    for title, items in GROUPS:
+        vis = [(pid, lbl) for pid, lbl in items if can_view(role, pid)]
+        if not vis:
+            continue
+        st.markdown(f'<div class="navhead">{title}</div>', unsafe_allow_html=True)
+        for pid, lbl in vis:
+            text = lbl + (f'  ({pending})' if pid == 'NACH · Approvals' and pending else '')
+            if st.button(text, key='nav_' + pid, type='primary' if page == pid else 'secondary', width='stretch'):
+                go(pid); st.rerun()
+    if page in ('WhatsApp Download', 'Downloaded Payments', 'Start Matching', 'Results', 'Reports', 'Daily Session'):
+        sessions = db.rows('SELECT id,status FROM sessions ORDER BY created_at DESC LIMIT 50')
+        ids = [s['id'] for s in sessions]
+        if ids:
+            cur = st.session_state.get('sid') if st.session_state.get('sid') in ids else ids[0]
+            st.markdown('<div class="navhead">UPI session</div>', unsafe_allow_html=True)
+            st.session_state.sid = st.selectbox('UPI session', ids, index=ids.index(cur), label_visibility='collapsed',
+                                                format_func=lambda i: f"{i} · {STATUS_ICON.get(next(s['status'] for s in sessions if s['id'] == i), '')}")
+    st.markdown(f'<div class="sidefoot">Signed in as <b>{ui.esc(user)}</b> · {ui.esc(role)}<br>Collection Portal v1.0<br>Help: itdept@mantracapital.in</div>', unsafe_allow_html=True)
+    if st.button('Sign out', key='logout', width='stretch'):
+        db.audit(user, '', 'Signed out'); st.session_state.clear(); st.rerun()
 
-sid = st.session_state.get('sid')
+# ------------------------------------------------------------------ home
+if page == 'home':
+    ui.header('Welcome', f"Hello, {st.session_state.get('name') or user}", 'Your work for today and both automations.')
+    todo = []
+    if role in ('Checker', 'Admin'):
+        for rid in nach.runs_with_status('PENDING'):
+            todo.append((f'NACH run {rid} is waiting for your approval.', 'NACH · Approvals'))
+    if role in ('Operations', 'Admin'):
+        for rid in nach.runs_with_status('APPROVED', 'DONE'):
+            todo.append((f'NACH run {rid} is approved. Download File 1, upload it into AllCloud, then mark it as uploaded.', 'NACH · Output Files'))
+        for rid in nach.runs_with_status('REVIEW'):
+            r = nach.get_run(rid)
+            todo.append((f'NACH run {rid} is a draft' + (f' (sent back: "{r["comment"]}")' if r.get('comment') else '') + '. Review it and send for approval.', 'NACH · Review'))
+    for i, (text, target) in enumerate(todo[:6]):
+        c1, c2 = st.columns([5, 1])
+        c1.markdown(f'<div class="mc-banner" style="background:#FFF4DB;color:#5C3B00;margin:0"><b>Waiting for you:</b> {ui.esc(text)}</div>', unsafe_allow_html=True)
+        if c2.button('Open', key=f'todo{i}', type='primary', width='stretch'):
+            go(target); st.rerun()
+    c1, c2 = st.columns(2)
+    with c1.container(border=True):
+        st.markdown('<div class="mc-kicker">Automation 1</div>', unsafe_allow_html=True)
+        st.markdown('#### ICICI NACH Collection Upload')
+        st.caption('LAN master → ICICI file → automatic LAN lookup → review → approval → three Excel files.')
+        tgt = 'NACH · Dashboard' if can_view(role, 'NACH · Dashboard') else 'NACH · Processing History'
+        if st.button('Open NACH upload', type='primary', key='h1'):
+            go(tgt); st.rerun()
+    with c2.container(border=True):
+        st.markdown('<div class="mc-kicker">Automation 2</div>', unsafe_allow_html=True)
+        st.markdown('#### UPI Collection Reconciliation')
+        st.caption("Today's session → bank + AllCloud reports → WhatsApp screenshots with OCR → exact matching → three Excel files.")
+        tgt = 'Daily Session' if can_view(role, 'Daily Session') else 'Results'
+        if st.button('Open UPI reconciliation', key='h2'):
+            go(tgt); st.rerun()
+    st.stop()
+
 if page.startswith('NACH'):
     import nach_pages
-    nach_pages.render(page, user, role, LOGO)
+    nach_pages.render(page, user, role, go)
     st.stop()
+
+sid = st.session_state.get('sid')
 S = service.get(sid) if sid else None
 
 
 def need_session():
     if not S:
-        st.info('No session yet. Create one on the **Daily Session** page.')
+        st.info("No session yet. Open **Today's session** to start one.")
         st.stop()
 
 
 def header(title, sub=''):
-    st.title(title)
+    ui.header('UPI reconciliation', LABEL.get(page, title), UPI_SUB.get(page, ''))
     if S:
-        st.markdown(f"Session **{S['id']}** · {STATUS_ICON.get(S['status'], S['status'])}" + (f" · <span class='small'>{sub}</span>" if sub else ''), unsafe_allow_html=True)
+        kind = {'CLOSED': 'good', 'FAILED': 'bad', 'OPEN': 'info'}.get(S['status'], 'warn')
+        st.markdown(f"Session **{S['id']}** &nbsp; {ui.pill(STATUS_ICON.get(S['status'], S['status']), kind)}" + (f" · <span style='color:#5A6E70'>{ui.esc(sub)}</span>" if sub else ''), unsafe_allow_html=True)
 
 
 def save_upload(f):
@@ -112,15 +225,18 @@ def save_upload(f):
     return p
 
 
-# ------------------------------------------------------------------ pages
+# ------------------------------------------------------------------ UPI pages
 if page == 'Daily Session':
-    st.title('Daily Session')
-    if st.button('➕ Create new session', type='primary'):
-        st.session_state.sid = service.new_session(user)
-        st.rerun()
+    today = datetime.now().strftime('%Y%m%d')
+    todays = db.rows("SELECT id FROM sessions WHERE id LIKE ? ORDER BY id DESC", (f'RS-{today}-%',))
+    if not todays and role in ('Accounts', 'Operations', 'Admin'):
+        st.session_state.sid = service.new_session('system'); st.rerun()
+    if todays and (not S or not S['id'].startswith(f'RS-{today}')) and not st.session_state.get('picked_old'):
+        st.session_state.sid = todays[0]['id']; S = service.get(st.session_state.sid)
     need_session()
-    header('', '')
-    st.markdown(f"Created {S['created_at']} by {S['created_by']}")
+    header('', f"created {S['created_at']} by {S['created_by']}")
+    if role == 'Admin' and S['status'] != 'OPEN' and st.button('Start another session for today'):
+        st.session_state.sid = service.new_session(user); st.rerun()
     c1, c2 = st.columns(2)
     with c1:
         st.subheader('1. ICICI Bank Statement')
@@ -323,7 +439,7 @@ elif page == 'Reports':
     st.caption('The AllCloud Upload File is only created here. Uploading it into AllCloud is done outside this system.')
 
 elif page == 'Session History':
-    st.title('Session History')
+    ui.header('UPI reconciliation', 'Session history', UPI_SUB['Session History'])
     rows = db.rows('SELECT * FROM sessions ORDER BY created_at DESC')
     if not rows:
         st.info('No sessions yet.'); st.stop()
@@ -340,21 +456,74 @@ elif page == 'Session History':
             st.dataframe(pd.DataFrame(db.rows('SELECT at, username, action, detail FROM audit WHERE session_id=? ORDER BY at', (sid,))), hide_index=True, width='stretch')
 
 elif page == 'Admin':
-    st.title('Admin')
-    t1, t2, t3, t4 = st.tabs(['Users', 'Failed runs / restart', 'Technical log', 'Configuration'])
+    ui.header('Administration', 'Users, settings & log', 'Manage users, NACH settings and see every action taken in the portal.')
+    t1, t2, t3, t4 = st.tabs(['Users', 'Settings', 'Activity log', 'Failed UPI runs'])
     with t1:
-        st.dataframe(pd.DataFrame(db.rows('SELECT username, role, active, created_at FROM users')), hide_index=True)
-        with st.form('adduser'):
-            c1, c2, c3 = st.columns(3)
-            u = c1.text_input('Username'); p = c2.text_input('Password', type='password'); r = c3.selectbox('Role', ['Accounts', 'Operations', 'Admin'])
-            if st.form_submit_button('Add / reset user') and u and p:
-                with db.conn() as c:
-                    db.add_user(u.strip(), p, r, c)
-                db.audit(user, '', 'User added/reset', f'{u} ({r})'); st.success('Saved'); st.rerun()
-        d = st.selectbox('Deactivate user', [''] + [x['username'] for x in db.rows('SELECT username FROM users WHERE active=1 AND username<>?', (user,))])
-        if d and st.button('Deactivate'):
-            db.execute('UPDATE users SET active=0 WHERE username=?', (d,)); db.audit(user, '', 'User deactivated', d); st.rerun()
+        us = db.rows('SELECT username, full_name, role, active, must_change, failed, last_login, created_at FROM users ORDER BY username')
+        st.dataframe(pd.DataFrame([{'Username': u['username'], 'Full name': u.get('full_name') or '', 'Department': u['role'],
+                                    'Status': 'Disabled' if not u['active'] else 'Locked' if (u.get('failed') or 0) >= db.MAX_FAILS else 'Must change password' if u.get('must_change') else 'Active',
+                                    'Last sign-in': u.get('last_login') or 'Never'} for u in us]), hide_index=True, width='stretch')
+        if st.session_state.get('shown_pw'):
+            st.success(st.session_state.pop('shown_pw'))
+        c1, c2 = st.columns(2)
+        with c1.container(border=True):
+            st.markdown('**Add a user**')
+            with st.form('adduser', clear_on_submit=True):
+                nu = st.text_input('Username (e.g. priya.acc)')
+                nn = st.text_input('Full name')
+                nr = st.selectbox('Department', list(db.ROLES))
+                if st.form_submit_button('Add user', type='primary'):
+                    n = (nu or '').strip().lower()
+                    import re as _re
+                    if not _re.match(r'^[a-z0-9._]{3,30}$', n):
+                        st.error('Username: 3–30 letters, numbers, dot or underscore.')
+                    elif db.one('SELECT 1 x FROM users WHERE username=?', (n,)):
+                        st.error('That username already exists.')
+                    else:
+                        pw = db.temp_password()
+                        db.add_user(n, pw, nr, full_name=nn.strip(), must_change=1)
+                        db.audit(user, '', 'User added', f'{n} ({nr})')
+                        st.session_state.shown_pw = f'User **{n}** added. Temporary password: `{pw}` (shown once; the user must change it at first sign-in).'
+                        st.rerun()
+        with c2.container(border=True):
+            st.markdown('**Change a user**')
+            others = [u['username'] for u in us if u['username'] != user]
+            pick = st.selectbox('User', [''] + others)
+            if pick:
+                u = next(x for x in us if x['username'] == pick)
+                a, b = st.columns(2)
+                if a.button('Reset password / unlock', width='stretch'):
+                    pw = db.reset_password(pick); db.audit(user, '', 'Password reset', pick)
+                    st.session_state.shown_pw = f'Temporary password for **{pick}**: `{pw}` (shown once).'; st.rerun()
+                if b.button('Disable' if u['active'] else 'Enable', width='stretch'):
+                    db.set_active(pick, not u['active']); db.audit(user, '', 'User disabled' if u['active'] else 'User enabled', pick); st.rerun()
     with t2:
+        with st.container(border=True):
+            st.markdown('**NACH voucher ending**')
+            cur = nach.voucher_bank()
+            v = st.radio('Voucher ending', ['ICIC', 'ICICI'], index=0 if cur == 'ICIC' else 1, horizontal=True, label_visibility='collapsed')
+            st.caption(f'Example: {nach.voucher("10-11-2026") if v == cur else "TPSL-10-11-2026-NACH5287-" + v}')
+            if v != cur and st.button('Save', type='primary'):
+                db.set_setting('nach_voucher_bank', v, user); st.rerun()
+            st.markdown('Ledger Name **ICICI Bank** · Payment Type **EMI** · Mode **Bank** · Channel **NACH** · Upload Status **ToDo**')
+            st.markdown('**NACH approval (maker–checker)**')
+            ap = nach.approval_on()
+            new_ap = st.toggle('A Checker must approve each run before File 1 can be downloaded', value=ap)
+            st.caption('On: Operations sends for approval and another person approves. Off: File 1 is released as soon as Operations creates the files.')
+            if new_ap != ap:
+                db.set_setting('nach_approval', 'on' if new_ap else 'off', user); st.rerun()
+            st.markdown(f'Sign-in: lock after **{db.MAX_FAILS}** wrong attempts · sign out after **{IDLE_MINUTES}** minutes idle')
+            st.markdown('Database: **' + ('PostgreSQL' if db.PG else 'Local file (SQLite)') + '**')
+        with st.expander('UPI configuration (config.json)'):
+            st.code(open(os.path.join(ROOT, 'config.json')).read(), language='json')
+    with t3:
+        q = st.text_input('Search the log (user, action or detail)')
+        logs = db.rows('SELECT at, username, session_id, action, detail FROM audit ORDER BY at DESC LIMIT 2000')
+        if q:
+            ql = q.lower(); logs = [l for l in logs if ql in ' '.join(str(v) for v in l.values()).lower()]
+        st.dataframe(pd.DataFrame(logs[:500]).rename(columns={'at': 'Time', 'username': 'User', 'session_id': 'Run / session', 'action': 'Action', 'detail': 'Detail'}),
+                     hide_index=True, width='stretch')
+    with t4:
         bad = db.rows("SELECT id, status, match_start, error FROM sessions WHERE status IN ('FAILED','LOCKED','MATCHING')")
         if not bad:
             st.success('No failed or stuck sessions.')
@@ -367,8 +536,3 @@ elif page == 'Admin':
                     service.restart(b['id'], user); st.success('Restarted and completed.'); st.rerun()
                 except Exception as e:
                     st.error(str(e))
-    with t3:
-        st.dataframe(pd.DataFrame(db.rows('SELECT * FROM audit ORDER BY at DESC LIMIT 500')), hide_index=True, width='stretch')
-    with t4:
-        st.caption('config.json — LAN format, date rule, column names and upload template. Edit the file on the server to change them.')
-        st.code(open(os.path.join(ROOT, 'config.json')).read(), language='json')

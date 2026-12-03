@@ -1,4 +1,14 @@
-# Mantra Capital – Collection Automation
+# Mantra Capital – Collection Portal
+
+## First start (live version)
+1. Start the app (see "Install and run" or "Deploy").
+2. Sign in as **admin** with the temporary password **`Admin@12345`**. You must set your own strong password straight away.
+3. *Users, settings & log* → add each person with their department: **Accounts**, **Operations**, **Checker** or **Admin**.
+   A temporary password is shown once; each user sets their own at first sign-in.
+4. Security built in: 5 wrong passwords lock an account (Admin resets it), 20 minutes idle signs out, every action is in the activity log.
+
+**NACH flow:** LAN master (EMI DUE file or master sheet) → ICICI file upload (checked at once) → Review (duplicates) → **Send for approval** →
+Checker **Approves** (the maker cannot) → download File 1 → upload into AllCloud → **Mark as uploaded**.
 
 One web app with two systems (pick in the sidebar):
 
@@ -21,13 +31,13 @@ One web app with two systems (pick in the sidebar):
 | Paid row with invalid amount or date → flagged, not in File 1 | automatic |
 | Duplicate Transaction ID (twice in the file, or already in File 1 of an earlier run) → Operations chooses **Include / Exclude** | review table before the files are made |
 | Processing summary (all 8 totals from the PRD) | shown on screen and saved |
-| File 1 AllCloud upload (exact 17 columns, Ledger `ICICI Bank`, voucher `TPSL-DD-MM-YYYY-NACH5287-ICIC`, Received Date as a real date dd/mm/yyyy), File 2 ICICI + LAN ID (all rows), File 3 LAN Not Found (paid rows only; headers only if none) | download buttons |
+| File 1 AllCloud upload (exact 17 columns, Ledger `ICICI Bank`, voucher `TPSL-DD-MM-YYYY-NACH5287-ICIC`, Received Date as a real date dd/mm/yyyy), File 2 ICICI + LAN ID (all rows), File 3 **Unmatched UMRN Report** (every row without a LAN, any status, plus "Check manually" rows; headers only if none) | download buttons |
 | Processing history: date/time, user, file, counts, unmatched, duplicate decisions, the three files; re-upload = new entry | **NACH · Processing History** |
 
 ## A2. Daily use
 
 1. **First time:** *NACH · Master Upload* → upload the full master (columns **LAN ID**, **Unique regi number**; an empty template can be downloaded there).
-2. Each ICICI file: *NACH · ICICI File Upload* → upload → **Check file** → review the summary and any duplicates → tick → **Create the three files** → download.
+2. Each ICICI file: *NACH · ICICI File Upload* → upload (checked at once) → *Review*: decide duplicates → tick → **Send for approval** → a Checker approves → *Output files*: download File 1. (Admin can switch approval off: then the button is **Create the three files**.)
 3. Upload **File 1** into AllCloud yourself.
 4. If File 3 has rows: add the missing LAN – reference number rows on *Master Upload*, then upload the **same** ICICI file again. The new run only puts the newly matched rows into File 1; rows already put into File 1 earlier are flagged as duplicates and excluded by default.
 
@@ -88,13 +98,7 @@ Start Matching · Results · Reports · Session History · Admin (users, failed-
 
 Open **http://localhost:8501** (or http://SERVER-IP:8501 from other PCs on the office network).
 
-**Default users (change the passwords on the Admin page on day one):**
-
-| User | Password | Role |
-|---|---|---|
-| admin | admin123 | Admin |
-| accounts | accounts123 | Accounts (uploads the bank statement) |
-| operations | ops123 | Operations (AllCloud report, WhatsApp download, Start Matching) |
+**Users:** a new database has one user, **admin** / **Admin@12345**, which must be changed at first sign-in. Admin then creates the real users.
 
 All data is kept in the `data/` folder (SQLite database + every session's inputs, screenshots and output files), or in PostgreSQL when `DATABASE_URL` is set (see Deploy). Back it up.
 
