@@ -1,10 +1,26 @@
-"""Screens for the ICICI NACH Collection Upload Automation (PRD Section C)."""
+"""Screens for the ICICI NACH Collection Upload (PRD Section C) with maker–checker approval."""
 import os, tempfile
 import pandas as pd
 import streamlit as st
 from engine import nach, db
+import ui
 
-OPS = ('Operations', 'Admin')
+MAKERS = ('Operations', 'Admin')
+CHECKERS = ('Checker', 'Admin')
+FLOW = ['Uploaded', 'Checked', 'Reviewed', 'Approved', 'Files ready', 'In AllCloud']
+REACHED = {'REVIEW': 2, 'PENDING': 3, 'APPROVED': 5, 'DONE': 5, 'UPLOADED': 6}
+STATUS_KIND = {'REVIEW': 'info', 'PENDING': 'warn', 'APPROVED': 'good', 'DONE': 'good', 'UPLOADED': 'good'}
+SUB = {
+    'NACH · Dashboard': 'Master status, current runs and the five steps of every NACH cycle.',
+    'NACH · Master Upload': "Turns ICICI's reference number into Mantra's LAN. Upload the month's EMI DUE file, or a two-column master sheet.",
+    'NACH · ICICI File Upload': 'Upload the file ICICI sent. It is checked at once and the summary appears below.',
+    'NACH · Review': 'Decide duplicates, look at every paid row that will not go to AllCloud, then send for approval.',
+    'NACH · Approvals': 'A second person checks the run before File 1 can be downloaded.',
+    'NACH · Output Files': 'File 1 goes to AllCloud. File 2 is the ICICI file with LAN added. File 3 is the Unmatched UMRN Report (every row without a LAN).',
+    'NACH · Processing History': 'Every run with its maker, checker, totals, status and files.',
+}
+TITLE = {'NACH · Dashboard': 'NACH dashboard', 'NACH · Master Upload': 'LAN master', 'NACH · ICICI File Upload': 'ICICI file upload', 'NACH · Review': 'Review',
+         'NACH · Approvals': 'Approvals', 'NACH · Output Files': 'Output files', 'NACH · Processing History': 'Processing history'}
 
 
 def _save(f):
@@ -14,151 +30,334 @@ def _save(f):
     return p
 
 
-def _dl(path, label, primary=False, key=None):
-    db.fetch_file(path)
-    if not os.path.exists(path):
-        st.warning(f'{os.path.basename(path)} is no longer available.'); return
-    with open(path, 'rb') as fh:
-        st.download_button(label, fh.read(), os.path.basename(path), width='stretch', type='primary' if primary else 'secondary', key=key)
+def _inr(v):
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return '—'
+    s = f'{v:,.2f}'
+    whole, dec = s.split('.')
+    whole = whole.replace(',', '')
+    if len(whole) > 3:
+        head, tail = whole[:-3], whole[-3:]
+        head = ','.join([head[max(i - 2, 0):i] for i in range(len(head), 0, -2)][::-1])
+        whole = head + ',' + tail
+    return '₹' + whole + ('' if dec == '00' else '.' + dec)
 
 
 def _summary_cards(sm):
-    keys = list(sm.keys())
-    for row in (keys[:5], keys[5:]):
-        cols = st.columns(len(row))
-        for c, k in zip(cols, row):
-            v = sm[k]
-            c.metric(k.replace(' (₹)', ''), f'₹{v:,.2f}' if '₹' in k else v)
+    ui.cards([('Total ICICI rows', sm.get('Total bank rows', 0)), ('Paid (Reason Code 00)', sm.get('Paid rows (code 00)', 0)),
+              ('Ready for AllCloud', sm.get('Rows ready for AllCloud', 0), '', 'hi'), ('Amount ready', _inr(sm.get('Amount ready for AllCloud (₹)', 0)), '', 'hi')])
+    ui.cards([('Failed (not paid)', sm.get('Failed rows (not paid)', 0)),
+              ('Paid, LAN not found', sm.get('Paid, LAN not found', 0), _inr(sm.get('Amount held, LAN missing (₹)', 0)) + ' held', 'warn' if sm.get('Paid, LAN not found') else ''),
+              ('Check manually', sm.get('Check manually', 0), '', 'bad' if sm.get('Check manually') else ''),
+              ('Paid with bad amount/date', sm.get('Paid with bad amount/date', 0), '', 'bad' if sm.get('Paid with bad amount/date') else '')])
 
 
-def render(page, user, role, logo):
-    can = role in OPS
+def _run_line(run):
+    reached = REACHED.get(run['status'], 1)
+    ui.progress_line(f"Run {run['id']} · {run.get('product') or '—'} · {nach.STATUS_TEXT.get(run['status'], run['status'])}", FLOW, reached)
+
+
+def _dl(path, label, key, primary=False, on_click=None):
+    db.fetch_file(path)
+    if not path or not os.path.exists(path):
+        st.warning(f'{os.path.basename(path or "")} is no longer available.'); return
+    with open(path, 'rb') as fh:
+        st.download_button(label, fh.read(), os.path.basename(path), key=key, width='stretch', type='primary' if primary else 'secondary', on_click=on_click)
+
+
+def _pick_run(statuses, label='Run'):
+    ids = nach.runs_with_status(*statuses)
+    if not ids:
+        return None
+    cur = st.session_state.get('nach_run')
+    idx = ids.index(cur) if cur in ids else 0
+    rid = st.selectbox(label, ids, index=idx, format_func=lambda i: f"{i} · {nach.get_run(i).get('product') or ''} · {nach.STATUS_TEXT.get(nach.get_run(i)['status'])}")
+    st.session_state.nach_run = rid
+    return nach.get_run(rid)
+
+
+def render(page, user, role, go):
+    ui.header('ICICI NACH upload', TITLE[page], SUB[page])
+    maker = role in MAKERS
+
+    # ------------------------------------------------------------ dashboard
+    if page == 'NACH · Dashboard':
+        lan_cur, _, _ = nach.current_map()
+        cf = nach.conflicts()
+        pend = nach.runs_with_status('PENDING'); appr = nach.runs_with_status('APPROVED', 'DONE'); draft = nach.runs_with_status('REVIEW')
+        ui.cards([('LAN master', f'{len(lan_cur):,} LANs', f'{len(cf)} conflicts to check' if cf else 'No conflicts', 'warn' if cf else ''),
+                  ('Drafts', len(draft), 'to review and send'), ('Waiting for approval', len(pend), '', 'warn' if pend else ''),
+                  ('Approved, not in AllCloud yet', len(appr), 'download File 1 and mark it', 'warn' if appr else '')])
+        with st.container(border=True):
+            st.markdown('**Every NACH cycle**')
+            st.markdown('<div class="mc-flow"><div><b>1. Master</b><br>Upload the month\'s EMI DUE file (or a master sheet)</div>'
+                        '<div><b>2. ICICI file</b><br>Upload it; the summary appears at once</div><div><b>3. Review</b><br>Decide duplicates, send for approval</div>'
+                        '<div><b>4. Approve</b><br>A Checker approves the run</div><div><b>5. AllCloud</b><br>Download File 1, upload it, mark as uploaded</div></div>', unsafe_allow_html=True)
+        h = nach.history()
+        if h:
+            with st.container(border=True):
+                st.markdown('**Recent runs**')
+                st.dataframe(pd.DataFrame(h[:8])[['Run', 'Product', 'File', 'Paid (00)', 'To AllCloud', 'LAN not found', 'Status']], hide_index=True, width='stretch')
+
     # ------------------------------------------------------------ master
-    if page == 'NACH · Master Upload':
-        st.title('LAN – Reference Number Master')
-        st.caption('Rows are added in Excel order and never deleted. Repeated rows are kept. For each LAN, the reference number in its **last** row is the only one used for matching.')
+    elif page == 'NACH · Master Upload':
+        lan_cur, _, _ = nach.current_map()
+        cf = nach.conflicts()
         rows = nach.master_rows()
-        lan_cur, umrn_lans, _ = nach.current_map()
-        c = st.columns(4)
-        c[0].metric('Rows stored', f'{len(rows):,}')
-        c[1].metric('LANs', f'{len(lan_cur):,}')
-        from collections import Counter
-        cnt = Counter(r['lan'] for r in rows)
-        c[2].metric('LANs with more than one row', sum(1 for v in cnt.values() if v > 1))
-        c[3].metric('Numbers on more than one LAN', sum(1 for u, l in umrn_lans.items() if len(l) > 1))
-        st.subheader('Add rows')
-        if can:
-            st.caption('Excel or CSV with two columns: **LAN ID** and **Unique regi number**. First time: the full master. Later: only the new rows.')
-            f = st.file_uploader('Master rows', type=['xlsx', 'csv'], label_visibility='collapsed')
-            if f and st.button('➕ Add these rows to the master', type='primary'):
-                try:
-                    r = nach.master_add(_save(f), f.name, user)
-                    st.success(f"{r['added']:,} rows added (batch {r['batch']}). {r['skipped']} rows skipped.")
-                    for p in r['problems'][:20]:
-                        st.warning(p)
-                except Exception as e:
-                    st.error(str(e))
-        else:
-            st.info('Only Operations or Admin can change the master.')
-        t = os.path.join(tempfile.mkdtemp(), 'LAN_RefNo_Master_Template.xlsx')
-        c1, c2 = st.columns(2)
-        with c1:
-            _dl(nach.master_template(t), '⬇️ Empty master template')
-        with c2:
-            if rows:
-                _dl(nach.master_export(os.path.join(tempfile.mkdtemp(), 'LAN_RefNo_Master_Current.xlsx')), '⬇️ Download the full master (with "Used for matching?")')
-        st.subheader('Look up a LAN or reference number')
-        q = st.text_input('LAN ID or Unique regi number', placeholder='e.g. MCL10025').strip().upper()
-        if q:
-            hit = [r for r in rows if q in (r['lan'], r['umrn'])]
-            if not hit:
-                st.warning('Not in the master.')
+        ui.cards([('LANs in master', f'{len(lan_cur):,}'), ('Rows stored', f'{len(rows):,}'),
+                  ('LANs with a newer number', sum(1 for v in pd.Series([r['lan'] for r in rows]).value_counts() if v > 1) if rows else 0),
+                  ('Conflicts to check', len(cf), '', 'warn' if cf else '')])
+        with st.container(border=True):
+            st.markdown('**Add rows to the master**')
+            if not maker:
+                st.info('Only Operations or Admin can change the master.')
             else:
-                last = {}
-                for r in rows: last[r['lan']] = r['seq']
-                st.dataframe(pd.DataFrame([{'Row': r['seq'], 'LAN ID': r['lan'], 'Unique regi number': r['umrn'], 'Used for matching?': 'Yes (last row)' if last[r['lan']] == r['seq'] else 'No',
-                                            'Batch': r['batch'], 'File': r['file'], 'By': r['by_user'], 'At': r['at']} for r in hit]), hide_index=True, width='stretch')
-        st.subheader('Upload batches')
-        b = db.rows('SELECT id AS "Batch", file AS "File", by_user AS "By", at AS "At", added AS "Added", skipped AS "Skipped" FROM nach_batches ORDER BY at DESC')
+                mode = st.radio('What are you uploading?', ['emi', 'sheet'], horizontal=True,
+                                format_func=lambda m: 'EMI DUE file (recommended)' if m == 'emi' else 'Master sheet (LAN ID + Unique regi number)')
+                st.caption("The monthly \"EMI DUE FOR THE MONTH OF …\" Excel as it is: sheet MAIN, LAN from column B, reference number from column R."
+                           if mode == 'emi' else 'A two-column Excel: LAN ID and Unique regi number. Handy for quick fixes, e.g. the LANs from File 3.')
+                f = st.file_uploader('Master file', type=['xlsx', 'xlsm', 'xlsb', 'csv'] if mode == 'sheet' else ['xlsx', 'xlsm', 'xlsb'], key='mf_' + mode)
+                if f and st.button('Add to master', type='primary'):
+                    st.session_state.mfile = (_save(f), f.name, mode)
+                    st.session_state.pop('mcols', None); st.session_state.pop('mresult', None)
+                if st.session_state.get('mfile'):
+                    path, name, m = st.session_state.mfile
+                    try:
+                        res = nach.master_add(path, name, user, m, st.session_state.get('mcols'))
+                        st.session_state.mresult = res; st.session_state.pop('mfile'); st.session_state.pop('mcols', None)
+                    except nach.NeedColumns as e:
+                        st.warning(str(e))
+                        sheet = st.selectbox('Sheet', list(e.sheets))
+                        opts = e.sheets[sheet]
+                        c1, c2 = st.columns(2)
+                        li = c1.selectbox('Column with the LAN', opts, format_func=lambda o: o[1])
+                        ri = c2.selectbox('Column with the reference number', opts, format_func=lambda o: o[1], index=min(1, len(opts) - 1))
+                        if st.button('Use these columns', type='primary'):
+                            st.session_state.mcols = (sheet, li[0], ri[0]); st.rerun()
+                    except Exception as e:
+                        st.error(str(e)); st.session_state.pop('mfile', None)
+                res = st.session_state.get('mresult')
+                if res:
+                    ui.banner(f"<b>{ui.esc(res['detected'])}</b><br>{res['read']:,} rows read · {res['added']:,} new · {res['known']:,} already known · "
+                              f"{len(res['conflicts'])} conflicts (batch {res['batch']})", 'good' if not res['conflicts'] else 'warn')
+                    if res['conflicts']:
+                        st.dataframe(pd.DataFrame([{'Reference number': r, 'LAN already in master': a, 'LAN in this file': b, 'What happens': 'Not used until fixed'}
+                                                   for r, a, b in res['conflicts']]), hide_index=True, width='stretch')
+        c1, c2 = st.columns(2)
+        with c1.container(border=True):
+            st.markdown('**Find a LAN or reference number**')
+            q = st.text_input('LAN ID or Unique regi number', key='lk')
+            if q:
+                hit = nach.lookup(q)
+                if not hit:
+                    st.warning('Not in the master. Add it with the next EMI DUE file or a master sheet.')
+                else:
+                    last = {}
+                    for r in rows: last[r['lan']] = r['seq']
+                    st.dataframe(pd.DataFrame([{'LAN ID': r['lan'], 'Unique regi number': r['umrn'], 'Used for matching?': 'Yes (latest row)' if last[r['lan']] == r['seq'] else 'No (older row)',
+                                                'Batch': r['batch'], 'By': r['by_user'], 'At': r['at']} for r in hit]), hide_index=True, width='stretch')
+            if rows:
+                _dl(nach.master_export(os.path.join(tempfile.mkdtemp(), 'LAN_Master.xlsx')), 'Download full master (.xlsx)', 'dlm')
+            _dl(nach.master_template(os.path.join(tempfile.mkdtemp(), 'LAN_Master_Template.xlsx')), 'Empty master sheet template', 'dlt')
+        with c2.container(border=True):
+            st.markdown('**Rules**')
+            st.markdown('- Rows are only added, **never deleted**.\n- If a LAN appears again with a new number, its **latest row** is used.\n'
+                        '- One number with two different LANs is a **conflict**, never guessed.\n- Every batch records its source, who uploaded it and when.')
+        if cf:
+            with st.container(border=True):
+                st.markdown(f'**Conflicts to check ({len(cf)})**: these reference numbers are on more than one LAN and are not used until fixed (upload the correct pair in a master sheet).')
+                st.dataframe(pd.DataFrame([{'Reference number': u, 'LANs': ', '.join(l)} for u, l in cf]), hide_index=True, width='stretch')
+        b = nach.batches()
         if b:
-            st.dataframe(pd.DataFrame(b), hide_index=True, width='stretch')
+            with st.container(border=True):
+                st.markdown('**Upload batches**')
+                st.dataframe(pd.DataFrame([{'Batch': x['id'], 'Source': x.get('source') or 'Master sheet', 'File': x['file'], 'By': x['by_user'], 'At': x['at'],
+                                            'Rows read': x.get('rows_read') or x['added'], 'New': x['added'], 'Already known': x.get('known') or 0,
+                                            'Conflicts': x.get('conflicts') or 0} for x in b]), hide_index=True, width='stretch')
 
-    # ------------------------------------------------------------ run
+    # ------------------------------------------------------------ upload
     elif page == 'NACH · ICICI File Upload':
-        st.title('ICICI NACH File Upload')
         if not nach.master_rows():
-            st.warning('The LAN – Reference Number master is empty. Upload it first on **NACH · Master Upload**.')
-        if not can:
-            st.info('Only Operations or Admin can process ICICI files.')
-            st.stop()
-        st.caption('Upload the Excel file ICICI sent (9 columns; extra columns like a manual "Lan" are ignored). Uploading the same file again is allowed and creates a new run.')
-        f = st.file_uploader('ICICI NACH collection file', type=['xlsx', 'csv'])
-        if f and st.button('Check file', type='primary'):
-            try:
-                st.session_state.nach_run = nach.analyse(_save(f), f.name, user)
-            except Exception as e:
-                st.error(str(e))
-        rid = st.session_state.get('nach_run')
-        if not rid:
-            st.stop()
-        run = nach.get_run(rid)
-        st.divider()
-        st.markdown(f"### Run {rid} · {run['bank_file']}")
-        if run['status'] == 'DONE':
-            st.success(f"Files created at {run['done_at']}.")
-            _summary_cards(run['summary'])
-            labels = ['📗 File 1 – AllCloud Collection Upload', '📘 File 2 – ICICI Collection with LAN ID', '📙 File 3 – LAN Not Found']
-            for p, l in zip(run['files'], labels):
-                _dl(p, f'{l}  ({os.path.basename(p)})', primary=p == run['files'][0], key='d' + p)
-            st.caption('Upload File 1 into AllCloud yourself. Use File 3 to add missing mappings to the master, then upload the same ICICI file again.')
-            if st.button('Process another file'):
-                st.session_state.pop('nach_run'); st.rerun()
-            st.stop()
+            ui.banner('The LAN master is empty. Add it first on <b>LAN master</b>, otherwise every paid row will be "LAN Not Found".', 'warn')
+        if not maker:
+            st.info('Only Operations or Admin can upload ICICI files.'); return
+        with st.container(border=True):
+            f = st.file_uploader('Drag the ICICI NACH file here (Excel or CSV · paid and failed rows together · SBL and SGL as separate files)', type=['xlsx', 'csv'])
+            if f and st.session_state.get('nach_up_name') != (f.name, f.size):
+                with st.spinner('Checking the file…'):
+                    try:
+                        rid = nach.analyse(_save(f), f.name, user)
+                        st.session_state.nach_run = rid; st.session_state.nach_up_name = (f.name, f.size)
+                    except Exception as e:
+                        st.session_state.nach_up_name = (f.name, f.size)
+                        st.error(f'{e}  Upload the file exactly as ICICI sent it.')
+        run = nach.get_run(st.session_state.get('nach_run')) if st.session_state.get('nach_run') else None
+        if run and run['status'] == 'REVIEW':
+            _run_line(run)
+            ui.banner(f"<b>{ui.esc(run['bank_file'])}</b> checked · all 9 columns found · {len(run['rows'])} rows" +
+                      (f" · product <b>{run['product']}</b> recognised from the file name" if run.get('product') else '') + '. Extra columns (e.g. a manual "Lan") are ignored.', 'good')
+            _summary_cards(nach.summary(run['rows']))
+            if st.button('Continue to review', type='primary'):
+                go('NACH · Review'); st.rerun()
+
+    # ------------------------------------------------------------ review (maker)
+    elif page == 'NACH · Review':
+        if not maker:
+            st.info('Only Operations or Admin can review runs.'); return
+        run = _pick_run(['REVIEW', 'PENDING'], 'Run to review')
+        if not run:
+            ui.banner('No run to review yet. Upload an ICICI file first.', 'warn'); return
+        _run_line(run)
+        if run.get('comment') and run['status'] == 'REVIEW':
+            ui.banner(f"Sent back by the Checker: “{ui.esc(run['comment'])}”", 'bad')
         rows = run['rows']
-        _summary_cards(nach.summary(rows))
+        locked = run['status'] != 'REVIEW'
         dups = [r for r in rows if r['dup_group'] and r['ok_for_file1']]
         decisions = {}
         if dups:
-            st.subheader(f'Duplicate transactions – decide Include or Exclude ({len(dups)})')
-            st.caption('Suggested: the first copy in this file is Included; repeated copies and transactions already put into File 1 of an earlier run are Excluded.')
-            if len(dups) > 15:
-                bulk = st.radio('Quick choice', ['Use suggestions', 'Exclude all', 'Include all'], horizontal=True)
+            with st.container(border=True):
+                st.markdown(f'**Duplicate transactions · Include or Exclude ({len(dups)})**')
+                st.caption('Suggested: the first copy is included; a repeat, or a transaction already in an earlier approved File 1, is excluded.')
+                df = pd.DataFrame([{'Bank row': r['n'], 'Transaction ID': r['txn'], 'LAN ID': r['lan'], 'Amount': r['amount'], 'Date': r['date'],
+                                    'Why flagged': r['dup_reason'], 'Decision': r.get('decision', 'Exclude')} for r in dups])
+                ed = st.data_editor(df, hide_index=True, width='stretch', disabled=locked or [c for c in df.columns if c != 'Decision'],
+                                    column_config={'Decision': st.column_config.SelectboxColumn(options=['Include', 'Exclude'], required=True)}, key='dup_' + run['id'])
+                decisions = {str(r['Bank row']): r['Decision'] for _, r in ed.iterrows()}
+                for r in rows:
+                    if str(r['n']) in decisions:
+                        r['decision'] = decisions[str(r['n'])]
+        _summary_cards(nach.summary(rows))
+        ng = nach.not_going(rows)
+        with st.container(border=True):
+            c1, c2 = st.columns([3, 1])
+            c1.markdown(f'**Rows that will not go to AllCloud ({len(ng)})**')
+            with c2:
+                _dl(nach.export_not_found(run['id'], os.path.join(tempfile.mkdtemp(), f"Unmatched_UMRN_{run['id']}.xlsx")), 'Download unmatched list', 'dlnf')
+            c1, c2 = st.columns([2, 3])
+            q = c1.text_input('Search (LAN, reference number or name)', key='ngq').strip().lower()
+            grp = c2.radio('Show', ['all', 'nf', 'check', 'dup', 'fail', 'bad'], horizontal=True,
+                           format_func=lambda g: {'all': 'All', 'nf': 'LAN not found', 'check': 'Check manually', 'dup': 'Duplicates', 'fail': 'Failed (not paid)', 'bad': 'Bad amount/date'}[g])
+            view = [x for x in ng if (grp == 'all' or x['group'] == grp) and (not q or q in f"{x['ref']} {x['name']} {x['lan']}".lower())]
+            if view:
+                st.dataframe(pd.DataFrame([{'Unique regi number': x['ref'], 'Transaction ID': x['txn'], 'Customer': x['name'], 'Amount': x['amount'],
+                                            'Reason Code': x['code'], 'Status': x['status'], 'LAN ID': x['lan'], 'Reason': x['reason']} for x in view]),
+                             hide_index=True, width='stretch', height=min(38 * (len(view) + 1) + 4, 420))
             else:
-                bulk = 'Use suggestions'
-            df = pd.DataFrame([{'Bank row': r['n'], 'Transaction ID': r['txn'], 'LAN ID': r['lan'], 'Amount': r['amount'], 'Date': r['date'],
-                                'Why flagged': r['dup_reason'],
-                                'Decision': r['decision'] if bulk == 'Use suggestions' else bulk.split()[0]} for r in dups])
-            ed = st.data_editor(df, hide_index=True, width='stretch', disabled=[c for c in df.columns if c != 'Decision'],
-                                column_config={'Decision': st.column_config.SelectboxColumn(options=['Include', 'Exclude'], required=True)}, key='dup_ed_' + rid + bulk)
-            decisions = {str(r['Bank row']): r['Decision'] for _, r in ed.iterrows()}
-        with st.expander('Rows that will NOT go to AllCloud', expanded=False):
-            st.dataframe(pd.DataFrame([{'Bank row': r['n'], 'Unique regi number': r['umrn'], 'Transaction ID': r['txn'], 'Status': r['status'], 'Reason Code': r.get('code', ''), 'LAN ID': r['lan'],
-                                        'Matching': r['match'], 'Problem': '; '.join(r['problems'])}
-                                       for r in rows if not r['ok_for_file1']]), hide_index=True, width='stretch')
-        ok = st.checkbox('I have reviewed the duplicates and the summary.' if dups else 'I have reviewed the summary.')
-        if st.button('📄 Create the three files', type='primary', disabled=not ok):
+                st.caption('No rows match.')
+        with st.container(border=True):
+            if locked:
+                st.markdown(f"Status: **{nach.STATUS_TEXT.get(run['status'])}**. Decisions are locked.")
+            else:
+                ok = st.checkbox('I have reviewed the duplicates and the summary.', key='rv_' + run['id'])
+                appr = nach.approval_on()
+                if st.button('Send for approval' if appr else 'Create the three files', type='primary', disabled=not ok):
+                    try:
+                        nach.generate(run['id'], decisions, user)
+                        if not appr:
+                            st.session_state.nach_run = run['id']; go('NACH · Output Files')
+                        st.rerun()
+                    except Exception as e:
+                        st.error(str(e))
+
+    # ------------------------------------------------------------ approvals (checker)
+    elif page == 'NACH · Approvals':
+        if role not in CHECKERS:
+            st.info('Only a Checker or Admin can approve runs.'); return
+        if not nach.approval_on():
+            ui.banner('Approval is switched off by Admin: File 1 is released as soon as Operations creates the files.', 'none')
+        run = _pick_run(['PENDING'], 'Run waiting for approval')
+        if not run:
+            with st.container(border=True):
+                st.markdown('Nothing waiting for approval.')
+            return
+        _run_line(run)
+        st.markdown(f"**{run['id']}** · {run.get('product') or ''} · {ui.esc(run['bank_file'])} · sent by **{run.get('maker') or run['by_user']}** at {run['done_at']}")
+        _summary_cards(run['summary'] or nach.summary(run['rows']))
+        if run['decisions']:
+            st.markdown('**Duplicate decisions**')
+            st.dataframe(pd.DataFrame([{'Bank row': k, 'Transaction ID': v['txn'], 'Decision': v['decision'], 'Why flagged': v['reason']} for k, v in run['decisions'].items()]),
+                         hide_index=True, width='stretch')
+        c1, c2 = st.columns(2)
+        with c1:
+            _dl((run['files'] or [None, None])[1], 'Open File 2 (ICICI with LAN) to check', 'ap2')
+        with c2:
+            _dl((run['files'] or [None, None, None])[2], 'Open File 3 (Unmatched UMRN Report)', 'ap3')
+        cm = st.text_input('Comment (needed when sending back)')
+        a, b = st.columns(2)
+        if a.button('Approve', type='primary', width='stretch'):
             try:
-                nach.generate(rid, decisions, user); st.rerun()
+                nach.approve(run['id'], user); st.success('Approved. Operations can now download File 1.'); st.rerun()
             except Exception as e:
                 st.error(str(e))
+        if b.button('Send back to Operations', width='stretch'):
+            try:
+                nach.send_back(run['id'], user, cm); st.success('Sent back with your comment.'); st.rerun()
+            except Exception as e:
+                st.error(str(e))
+        st.caption('The person who sent a run cannot approve it.')
+
+    # ------------------------------------------------------------ output files
+    elif page == 'NACH · Output Files':
+        run = _pick_run(['PENDING', 'APPROVED', 'DONE', 'UPLOADED'], 'Run')
+        if not run:
+            ui.banner('No files yet. A run gets files when it is sent for approval.', 'none'); return
+        _run_line(run)
+        st_ = run['status']
+        approved = st_ in ('APPROVED', 'DONE', 'UPLOADED')
+        msg = {'PENDING': ('Waiting for a Checker. Files 2 and 3 are available; File 1 unlocks after approval.', 'warn'),
+               'APPROVED': (f"Approved by {run.get('checker') or '—'}. Download File 1, upload it into AllCloud, then mark it below.", 'good'),
+               'DONE': ('Approved. Download File 1, upload it into AllCloud, then mark it below.', 'good'),
+               'UPLOADED': (f"In AllCloud (marked by {run.get('uploaded_by')} at {run.get('uploaded_at')}).", 'good')}[st_]
+        ui.banner(msg[0], msg[1])
+        files = run['files'] or []
+        sm = run['summary'] or {}
+        names = [('AllCloud Collection Upload', f"{sm.get('Rows ready for AllCloud', '')} paid rows with LAN · 17 columns · voucher …NACH5287-{nach.voucher_bank()}"),
+                 ('ICICI Collection with LAN ID', f"All {sm.get('Total bank rows', '')} ICICI rows, unchanged, plus LAN ID and processing notes"),
+                 ('Unmatched UMRN Report', f"{nach.unmatched_count(run['rows'])} rows without a LAN (any status) + any 'Check manually', with the reason")]
+        for i, (n, d) in enumerate(names):
+            with st.container(border=True):
+                c1, c2 = st.columns([3, 1])
+                c1.markdown(f'**File {i + 1} · {n}**  \n<span style="color:#5A6E70;font-size:13px">{ui.esc(d)}</span>', unsafe_allow_html=True)
+                with c2:
+                    if i == 0 and not approved:
+                        st.button('Needs approval', disabled=True, key='f1lock', width='stretch')
+                    elif i < len(files):
+                        cb = (lambda r=run['id']: nach.file1_downloaded(r, user)) if i == 0 else None
+                        _dl(files[i], 'Download .xlsx', f'f{i}', primary=i == 0, on_click=cb)
+        if st_ in ('APPROVED', 'DONE') and maker:
+            with st.container(border=True):
+                c1, c2 = st.columns([3, 1])
+                c1.markdown('Uploaded File 1 into AllCloud? Mark it so everyone knows it is done.')
+                if c2.button('Mark as uploaded to AllCloud', type='primary', width='stretch'):
+                    try:
+                        nach.mark_uploaded(run['id'], user); st.rerun()
+                    except Exception as e:
+                        st.error(str(e))
+        if approved and files:
+            db.fetch_file(files[0])
+            if os.path.exists(files[0]):
+                with st.expander('File 1 preview'):
+                    st.dataframe(pd.read_excel(files[0], dtype=str).fillna('').head(20), hide_index=True, width='stretch')
 
     # ------------------------------------------------------------ history
     elif page == 'NACH · Processing History':
-        st.title('NACH Processing History')
         h = nach.history()
         if not h:
-            st.info('No runs yet.'); st.stop()
-        st.dataframe(pd.DataFrame(h), hide_index=True, width='stretch')
+            st.info('No runs yet.'); return
+        df = pd.DataFrame(h)
+        df['Amount ₹'] = df['Amount ₹'].map(lambda v: _inr(v) if v != '' else '')
+        st.dataframe(df[['Run', 'Product', 'Uploaded', 'Maker', 'Checker', 'File', 'Paid (00)', 'To AllCloud', 'Amount ₹', 'LAN not found', 'Status']], hide_index=True, width='stretch')
+        ui.banner('LAN not found? Add the missing LANs on <b>LAN master</b>, then upload the <b>same</b> ICICI file again. '
+                  'A new run is created; rows already in an approved File 1 are excluded automatically.', 'none')
         pick = st.selectbox('Open run', [x['Run'] for x in h])
         run = nach.get_run(pick)
-        if run['status'] != 'DONE':
-            st.warning('This run was checked but its files were not created yet.')
-            if st.button('Continue this run'):
-                st.session_state.nach_run = pick; st.info('Open **NACH · ICICI File Upload** to finish it.')
-            st.stop()
-        _summary_cards(run['summary'])
-        for p in run['files']:
-            _dl(p, os.path.basename(p), key='h' + p)
-        if run['decisions']:
-            st.subheader('Duplicate decisions')
-            st.dataframe(pd.DataFrame([{'Bank row': k, 'Transaction ID': v['txn'], 'Decision': v['decision'], 'Why flagged': v['reason']} for k, v in run['decisions'].items()]), hide_index=True, width='stretch')
+        if run['files'] and run['status'] in ('APPROVED', 'DONE', 'UPLOADED', 'PENDING'):
+            st.session_state.nach_run = pick
+            if st.button('Open its files'):
+                go('NACH · Output Files'); st.rerun()
+        logs = db.rows('SELECT at, username, action, detail FROM audit WHERE session_id=? ORDER BY at', (pick,))
+        if logs:
+            st.markdown('**Activity**')
+            st.dataframe(pd.DataFrame(logs).rename(columns={'at': 'Time', 'username': 'User', 'action': 'Action', 'detail': 'Detail'}), hide_index=True, width='stretch')
