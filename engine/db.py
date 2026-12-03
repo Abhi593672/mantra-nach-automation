@@ -6,7 +6,7 @@ One setting decides where data lives:
 Moving later = change DATABASE_URL only. Files the app creates are also copied into the
 database (table stored_files) so they survive restarts of a cloud host.
 """
-import sqlite3, os, re, json, hashlib, secrets
+import sqlite3, os, re, json, hashlib, secrets, threading, time
 from datetime import datetime
 
 BASE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
@@ -50,15 +50,51 @@ def _pg_sql(sql):
     return sql
 
 
+_pg_lock = threading.RLock()   # one shared connection; one user of it at a time
+_pg_state = {'c': None, 'used': 0.0}
+
+
+def _pg_connection():
+    """One open connection, reused (opening a new one to a far-away database costs about a second)."""
+    import psycopg
+    from psycopg.rows import dict_row
+    c = _pg_state['c']
+    if c is None or c.closed or c.broken:
+        c = psycopg.connect(DATABASE_URL, row_factory=dict_row, prepare_threshold=None, connect_timeout=15,
+                            keepalives=1, keepalives_idle=30)
+        _pg_state['c'] = c
+    return c
+
+
 class _PgConn:
     """Small wrapper so the rest of the app can keep using sqlite-style calls."""
     def __init__(self):
-        import psycopg
-        from psycopg.rows import dict_row
-        self.c = psycopg.connect(DATABASE_URL, row_factory=dict_row, prepare_threshold=None)
+        _pg_lock.acquire()
+        try:
+            self.c = _pg_connection()
+            if time.time() - _pg_state['used'] > 60:   # idle a while: the pooler may have dropped it, test once
+                try:
+                    self.c.execute('SELECT 1')
+                except Exception:
+                    _pg_state['c'] = None
+                    self.c = _pg_connection()
+            _pg_state['used'] = time.time()
+        except Exception:
+            _pg_lock.release()
+            raise
 
     def execute(self, sql, args=()):
-        return self.c.execute(_pg_sql(sql), args)
+        import psycopg
+        first = not getattr(self, '_used', False)
+        self._used = True
+        try:
+            return self.c.execute(_pg_sql(sql), args)
+        except psycopg.OperationalError:
+            if not first or self.c.info.transaction_status not in (0, 3, 4):   # only a fresh, dropped connection is retried
+                raise
+            _pg_state['c'] = None
+            self.c = _pg_connection()
+            return self.c.execute(_pg_sql(sql), args)
 
     def executemany(self, sql, seq):
         seq = list(seq)
@@ -75,9 +111,13 @@ class _PgConn:
         return self
 
     def __exit__(self, et, ev, tb):
-        if et is None: self.c.commit()
-        else: self.c.rollback()
-        self.c.close()
+        try:
+            if et is None: self.c.commit()
+            else: self.c.rollback()
+        except Exception:
+            _pg_state['c'] = None   # broken: a fresh connection is opened next time
+        finally:
+            _pg_lock.release()
 
 
 def now():
