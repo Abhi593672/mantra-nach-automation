@@ -73,7 +73,9 @@ def _pick_run(statuses, label='Run'):
         return None
     cur = st.session_state.get('nach_run')
     idx = ids.index(cur) if cur in ids else 0
-    rid = st.selectbox(label, ids, index=idx, format_func=lambda i: f"{i} · {nach.get_run(i).get('product') or ''} · {nach.STATUS_TEXT.get(nach.get_run(i)['status'])}")
+    q = ','.join('?' * len(ids))
+    info = {r['id']: r for r in db.rows(f'SELECT id, product, status FROM nach_runs WHERE id IN ({q})', ids)}
+    rid = st.selectbox(label, ids, index=idx, format_func=lambda i: f"{i} · {info[i].get('product') or ''} · {nach.STATUS_TEXT.get(info[i]['status'])}")
     st.session_state.nach_run = rid
     return nach.get_run(rid)
 
