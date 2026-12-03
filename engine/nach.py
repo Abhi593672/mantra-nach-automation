@@ -6,7 +6,7 @@ Run:    read the ICICI file (9 columns; extra columns such as a manual "Lan" are
         a row is PAID only when Reason Code = 00 and Status = "Bill Payment Successful",
         flag duplicate Transaction IDs for an Include/Exclude decision, then create the three files.
 """
-import json, os, shutil
+import json, os, re, shutil
 from collections import defaultdict
 from datetime import datetime, date
 from openpyxl import Workbook, load_workbook
@@ -17,7 +17,18 @@ from . import db
 BANK_COLS = ['Unique_Registration_Number', 'Transaction ID', 'Presentment Mode', 'Customer Name', 'Amount', 'Date', 'Status',
              'Reason Code', 'Reason description']
 LEDGER = 'ICICI Bank'
-VOUCHER = 'TPSL-{date}-NACH5287-' + os.environ.get('NACH_VOUCHER_BANK', 'ICIC')   # admin can change ICIC/ICICI
+def approval_on():
+    """Maker-checker approval before File 1 (Admin setting, on by default)."""
+    return db.get_setting('nach_approval', 'on') == 'on'
+
+
+def voucher_bank():
+    """Voucher ending, set by Admin (ICIC as in the AllCloud template, or ICICI)."""
+    return db.get_setting('nach_voucher_bank', os.environ.get('NACH_VOUCHER_BANK', 'ICIC'))
+
+
+def voucher(date_text):
+    return f'TPSL-{date_text}-NACH5287-{voucher_bank()}'
 SUCCESS_STATUS = 'bill payment successful'
 REF_HEADERS = ('unique regi number', 'unique registration number', 'unique reg number', 'reference number', 'ref no',
                'umrn number', 'umrn', 'umrn no')
@@ -32,7 +43,18 @@ CREATE TABLE IF NOT EXISTS nach_batches(id TEXT PRIMARY KEY, file TEXT, by_user 
 CREATE TABLE IF NOT EXISTS nach_runs(id TEXT PRIMARY KEY, at TEXT, by_user TEXT, bank_file TEXT, stored TEXT, status TEXT,
   rows TEXT, summary TEXT, decisions TEXT, files TEXT, done_at TEXT);
 CREATE TABLE IF NOT EXISTS nach_uploaded(txn_id TEXT, run_id TEXT, lan TEXT, amount REAL, date TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS nach_conflicts(batch TEXT, ref TEXT, lan_master TEXT, lan_file TEXT, at TEXT);
 """
+LAN_RE = re.compile(r'^[A-Z]{2,12}[0-9][A-Z0-9]{4,}$')   # MCL…, BHN…, WCARPLUNS… (letters then digits)
+EMI_SHEET, EMI_LAN_COL, EMI_REF_COL = 'MAIN', 1, 17          # EMI DUE file: sheet MAIN, column B = LAN, column R = reference number
+STATUS_TEXT = {'REVIEW': 'Draft', 'PENDING': 'Waiting for approval', 'APPROVED': 'Approved', 'DONE': 'Approved', 'UPLOADED': 'Uploaded to AllCloud'}
+
+
+class NeedColumns(Exception):
+    """The EMI DUE layout was not recognised: the user must pick the sheet and the two columns once."""
+    def __init__(self, msg, sheets):
+        super().__init__(msg)
+        self.sheets = sheets   # {sheet name: [(column index, header text / sample)]}
 
 
 class NachError(Exception):
@@ -49,6 +71,9 @@ def init():
     db.init()
     with db.conn() as c:
         c.executescript(SCHEMA)
+    db.add_columns('nach_runs', [('product', 'TEXT'), ('maker', 'TEXT'), ('checker', 'TEXT'), ('approved_at', 'TEXT'), ('comment', 'TEXT'),
+                                 ('uploaded_by', 'TEXT'), ('uploaded_at', 'TEXT'), ('f1_dl', 'INTEGER DEFAULT 0')])
+    db.add_columns('nach_batches', [('source', 'TEXT'), ('rows_read', 'INTEGER'), ('known', 'INTEGER'), ('conflicts', 'INTEGER')])
     _ready = True
 
 
@@ -121,32 +146,138 @@ def master_template(path):
     wb.save(path); return path
 
 
-def master_add(path, original_name, user):
-    init()
+def _sheet_rows(path, sheet=None):
+    """All sheets (or one) as {name: list of row value lists}. Supports .xlsx/.xlsm and .xlsb."""
+    out = {}
+    if path.lower().endswith('.xlsb'):
+        from pyxlsb import open_workbook
+        with open_workbook(path) as wb:
+            for name in wb.sheets:
+                if sheet and name != sheet:
+                    continue
+                with wb.get_sheet(name) as sh:
+                    out[name] = [[c.v for c in r] for r in sh.rows()]
+        return out
+    wb = load_workbook(path, data_only=True, read_only=True)
+    for ws in wb.worksheets:
+        if sheet and ws.title != sheet:
+            continue
+        out[ws.title] = [list(r) for r in ws.iter_rows(values_only=True)]
+    return out
+
+
+def _txt(v):
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    return '' if v is None else str(v).strip().upper()
+
+
+def _pairs_from(rows, li, ri):
+    pairs = []
+    for r in rows:
+        lan = _txt(r[li]) if li < len(r) else ''
+        ref = _txt(r[ri]) if ri < len(r) else ''
+        if LAN_RE.match(lan) and ref:
+            pairs.append((lan, ref))
+    return pairs
+
+
+def _column_choices(sheets):
+    """For the 'pick the columns' fallback: header text or a sample value for each column of each sheet."""
+    out = {}
+    for name, rows in sheets.items():
+        width = max((len(r) for r in rows[:30]), default=0)
+        cols = []
+        for i in range(width):
+            vals = [_txt(r[i]) for r in rows[:30] if i < len(r) and _txt(r[i])]
+            from openpyxl.utils import get_column_letter as L
+            cols.append((i, f'{L(i + 1)} · ' + (vals[0][:30] if vals else '(empty)') + (f'  e.g. {vals[1][:20]}' if len(vals) > 1 else '')))
+        out[name] = cols
+    return out
+
+
+def read_master_file(path, mode, cols=None):
+    """Returns (pairs, description). mode 'emi' = EMI DUE file, 'sheet' = two-column master.
+    cols = (sheet name, LAN column index, reference column index) when the user picked them."""
+    if cols:
+        sheet, li, ri = cols
+        rows = _sheet_rows(path, sheet).get(sheet, [])
+        pairs = _pairs_from(rows, li, ri)
+        if not pairs:
+            raise NachError('No LAN values (e.g. MCL…, BHN…) found in the chosen column.')
+        return pairs, f'Sheet {sheet} · chosen columns'
+    if mode == 'emi':
+        sheets = _sheet_rows(path)
+        main = next((n for n in sheets if n.strip().upper() == EMI_SHEET), None)
+        if main:
+            rows = sheets[main]
+            filled = [r for r in rows if EMI_LAN_COL < len(r) and _txt(r[EMI_LAN_COL])]
+            pairs = _pairs_from(rows, EMI_LAN_COL, EMI_REF_COL)
+            if pairs and len(pairs) >= 0.5 * max(len(filled) - 1, 1):
+                return pairs, f'Sheet {main} found · column B = LAN · column R = reference number'
+        raise NeedColumns('The EMI DUE layout was not recognised (sheet MAIN, column B = LAN, column R = reference number). '
+                          'Pick the sheet and the two columns once.', _column_choices(sheets))
     headers, rows, _ = _read_table(path)
     li = next((i for i, h in enumerate(headers) if h.strip().lower() in ('lan id', 'lan', 'lan_id', 'agreementno', 'agreement no')), None)
     ui = next((i for i, h in enumerate(headers) if ' '.join(h.strip().lower().replace('_', ' ').split()) in REF_HEADERS), None)
     if li is None or ui is None:
-        raise NachError('Master file must have two columns: "LAN ID" and "Unique regi number". Found: ' + ', '.join(h for h in headers if h))
-    good, bad = [], []
-    for n, r in enumerate(rows, start=2):
-        lan = (r[li] if li < len(r) else '').strip().upper()
-        umrn = (r[ui] if ui < len(r) else '').strip().upper()
-        if not lan or not umrn:
-            bad.append(f'Excel row {n}: ' + ('LAN ID blank' if not lan else 'Unique regi number blank'))
+        raise NachError('Master sheet must have two columns: "LAN ID" and "Unique regi number". Found: ' + ', '.join(h for h in headers if h))
+    pairs = [((r[li] if li < len(r) else '').strip().upper(), (r[ui] if ui < len(r) else '').strip().upper()) for r in rows]
+    return [(l, u) for l, u in pairs if l and u], 'Columns LAN ID and Unique regi number found'
+
+
+def master_add(path, original_name, user, mode='sheet', cols=None):
+    """Adds LAN <-> reference number rows. Exact pairs already current are not added again ('already known');
+    a reference number that another LAN currently has is added but reported as a conflict (it is then not used for matching)."""
+    init()
+    pairs, desc = read_master_file(path, mode, cols)
+    if not pairs:
+        raise NachError('No valid rows found in the file.')
+    lan_cur, umrn_lans, _ = current_map()
+    seen, new, known, conflicts = set(), [], 0, []
+    in_file = defaultdict(set)
+    for lan, ref in pairs:
+        in_file[ref].add(lan)
+    for lan, ref in pairs:
+        if (lan, ref) in seen:
             continue
-        good.append((lan, umrn))
-    if not good:
-        raise NachError('No valid rows found in the master file.')
+        seen.add((lan, ref))
+        if lan_cur.get(lan) == ref:
+            known += 1
+            continue
+        others = [l for l in umrn_lans.get(ref, []) if l != lan] + [l for l in in_file[ref] if l != lan]
+        if others and ref not in {c[0] for c in conflicts}:
+            conflicts.append((ref, ', '.join(sorted(set(others))), lan))
+        new.append((lan, ref))
     bid = _next_id('MB', 'nach_batches')
     dst = os.path.join(_dir('master'), f'{bid}_{os.path.basename(original_name)}')
     shutil.copy(path, dst); db.store_file(dst)
     at = db.now()
+    source = 'EMI DUE file' if mode == 'emi' else 'Master sheet'
     with db.conn() as c:  # one transaction: all rows of the batch or none
-        c.execute('INSERT INTO nach_batches VALUES(?,?,?,?,?,?,?)', (bid, original_name, user, at, len(good), len(bad), json.dumps(bad[:200])))
-        c.executemany('INSERT INTO nach_master(lan,umrn,batch,file,by_user,at) VALUES(?,?,?,?,?,?)', [(l, u, bid, original_name, user, at) for l, u in good])
-    db.audit(user, bid, 'NACH master rows added', f'{original_name}: {len(good)} added, {len(bad)} skipped')
-    return dict(batch=bid, added=len(good), skipped=len(bad), problems=bad)
+        c.execute('INSERT INTO nach_batches(id,file,by_user,at,added,skipped,notes,source,rows_read,known,conflicts) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                  (bid, original_name, user, at, len(new), 0, desc, source, len(pairs), known, len(conflicts)))
+        c.executemany('INSERT INTO nach_master(lan,umrn,batch,file,by_user,at) VALUES(?,?,?,?,?,?)', [(l, u, bid, original_name, user, at) for l, u in new])
+        c.executemany('INSERT INTO nach_conflicts VALUES(?,?,?,?,?)', [(bid, r, a, b, at) for r, a, b in conflicts])
+    db.audit(user, bid, 'NACH master rows added', f'{source} {original_name}: {len(pairs)} read, {len(new)} new, {known} known, {len(conflicts)} conflicts')
+    return dict(batch=bid, read=len(pairs), added=len(new), known=known, conflicts=conflicts, detected=desc, source=source,
+                skipped=0, problems=[])
+
+
+def conflicts():
+    """Reference numbers currently on more than one LAN (not used for matching until fixed)."""
+    _, umrn_lans, _ = current_map()
+    return [(u, ls) for u, ls in umrn_lans.items() if len(ls) > 1]
+
+
+def lookup(q):
+    q = (q or '').strip().upper()
+    return [r for r in master_rows() if q and q in (r['lan'], r['umrn'])]
+
+
+def batches():
+    init()
+    return db.rows('SELECT id, source, file, by_user, at, rows_read, added, known, conflicts FROM nach_batches ORDER BY at DESC')
 
 
 def master_rows():
@@ -274,8 +405,10 @@ def analyse(path, original_name, user):
     rid = _next_id('NR', 'nach_runs')
     dst = os.path.join(_dir('runs', rid), os.path.basename(original_name))
     shutil.copy(path, dst); db.store_file(dst)
-    db.execute('INSERT INTO nach_runs(id,at,by_user,bank_file,stored,status,rows) VALUES(?,?,?,?,?,?,?)',
-               (rid, db.now(), user, original_name, dst, 'REVIEW', json.dumps(out)))
+    up = original_name.upper()
+    product = 'SBL' if 'SBL' in up else 'SGL' if 'SGL' in up else ''
+    db.execute('INSERT INTO nach_runs(id,at,by_user,bank_file,stored,status,rows,product,maker) VALUES(?,?,?,?,?,?,?,?,?)',
+               (rid, db.now(), user, original_name, dst, 'REVIEW', json.dumps(out), product, user))
     db.audit(user, rid, 'NACH file uploaded and checked', f'{original_name}: {len(out)} rows')
     return rid
 
@@ -313,10 +446,11 @@ def summary(rows):
 
 
 def generate(rid, decisions, user):
-    """decisions: {row number: 'Include'|'Exclude'} for duplicate rows. Creates the three files and closes the run."""
+    """Maker step. decisions: {row number: 'Include'|'Exclude'} for duplicate rows.
+    Creates the three files and sends the run for approval (File 1 is released only after a Checker approves)."""
     run = get_run(rid)
-    if run['status'] == 'DONE':
-        raise NachError('This run is already complete. Upload the bank file again to create a new run.')
+    if run['status'] != 'REVIEW':
+        raise NachError('This run was already sent for approval. Upload the ICICI file again to create a new run.')
     rows = run['rows']
     for r in rows:
         if r['dup_group'] and r['ok_for_file1']:
@@ -330,7 +464,7 @@ def generate(rid, decisions, user):
     ws.append(UPLOAD_COLS)
     for r in f1:
         ws.append(['AgreementNo', r['lan'], r['amount'], datetime.strptime(r['date'], '%d-%m-%Y'), LEDGER, None,
-                   VOUCHER.format(date=r['date']), 'EMI', None, 'Bank', 'NACH', None, None, None, None, 'ToDo', None])
+                   voucher(r['date']), 'EMI', None, 'Bank', 'NACH', None, None, None, None, 'ToDo', None])
     _style(ws)
     for row in ws.iter_rows(min_row=2):
         row[1].number_format = '@'; row[2].number_format = '#,##0.00'; row[3].number_format = 'dd/mm/yyyy'
@@ -353,35 +487,130 @@ def generate(rid, decisions, user):
         notes.append([r['n'], r['txn'], r['status'], r['lan'], r['match'], 'Yes' if r in f1 else 'No', '; '.join(why)])
     _style(notes, text=True)
     p2 = os.path.join(d, f'File2_ICICI_Collection_with_LAN_{rid}.xlsx'); wb.save(p2)
-    # File 3: paid rows that could not go to AllCloud (LAN not found, or a manual check needed)
-    wb = Workbook(); ws = wb.active; ws.title = 'LAN Not Found'
+    # File 3 (PRD): Unmatched UMRN Report - every row without a LAN, whatever its status (+ rows needing a manual check)
+    wb = Workbook(); ws = wb.active; ws.title = 'Unmatched UMRN'
     ws.append(BANK_COLS + ['LAN ID', 'Matching Status'])
-    for r in rows:
+    for r in _unmatched(rows):
         chk = [p for p in r['problems'] if p.startswith('Check manually')]
-        if (r['success'] and r['match'] != 'Matched') or chk:
-            ws.append(list(r['orig']) + [r['lan'] if chk else '', '; '.join(([r['match']] if r['match'] != 'Matched' else []) + chk)])
+        ws.append(list(r['orig']) + [r['lan'] if r['match'] == 'Matched' else '', '; '.join(([r['match']] if r['match'] != 'Matched' else []) + chk)])
     _style(ws, text=True)
-    p3 = os.path.join(d, f'File3_LAN_Not_Found_{rid}.xlsx'); wb.save(p3)
+    p3 = os.path.join(d, f'File3_Unmatched_UMRN_Report_{rid}.xlsx'); wb.save(p3)
     for p in (p1, p2, p3): db.store_file(p)
     sm = summary(rows)
     dec = {str(r['n']): dict(txn=r['txn'], decision=r['decision'], reason=r['dup_reason']) for r in rows if r.get('decided')}
-    db.executemany('INSERT INTO nach_uploaded VALUES(?,?,?,?,?,?)', [(r['txn'], rid, r['lan'], r['amount'], r['date'], db.now()) for r in f1 if r['txn']])
-    db.execute("UPDATE nach_runs SET status='DONE', rows=?, summary=?, decisions=?, files=?, done_at=? WHERE id=?",
-               (json.dumps(rows), json.dumps(sm), json.dumps(dec), json.dumps([p1, p2, p3]), db.now(), rid))
-    db.audit(user, rid, 'NACH files generated', sm)
+    db.execute("UPDATE nach_runs SET status='PENDING', rows=?, summary=?, decisions=?, files=?, done_at=?, maker=?, comment=NULL WHERE id=?",
+               (json.dumps(rows), json.dumps(sm), json.dumps(dec), json.dumps([p1, p2, p3]), db.now(), user, rid))
+    db.audit(user, rid, 'NACH run sent for approval' if approval_on() else 'NACH files created', sm)
+    if not approval_on():   # Admin switched approval off: release File 1 straight away
+        approve(rid, '(approval off)')
     return sm, [p1, p2, p3]
+
+
+def _unmatched(rows):
+    return [r for r in rows if r['match'] != 'Matched' or any(p.startswith('Check manually') for p in r['problems'])]
+
+
+def unmatched_count(rows):
+    return len(_unmatched(rows))
+
+
+def approve(rid, user):
+    """Checker step. The maker cannot approve. Records File 1 transactions so later runs flag them as duplicates."""
+    run = get_run(rid)
+    if run['status'] != 'PENDING':
+        raise NachError('Only a run waiting for approval can be approved.')
+    if user == (run.get('maker') or run['by_user']) and user != '(approval off)':
+        raise NachError('You sent this run, so you cannot approve it. Another Checker or Admin must approve.')
+    f1 = [r for r in run['rows'] if r['ok_for_file1'] and r.get('decision', 'Include') == 'Include']
+    clash = db.rows('SELECT txn_id, run_id FROM nach_uploaded WHERE run_id<>?', (rid,))
+    clash = {c['txn_id']: c['run_id'] for c in clash}
+    again = [r['txn'] for r in f1 if r['txn'] in clash]
+    if again:
+        raise NachError(f'{len(again)} transaction(s) were approved in another run meanwhile (e.g. {again[0]} in {clash[again[0]]}). Send this run back.')
+    db.executemany('INSERT INTO nach_uploaded VALUES(?,?,?,?,?,?)', [(r['txn'], rid, r['lan'], r['amount'], r['date'], db.now()) for r in f1 if r['txn']])
+    db.execute("UPDATE nach_runs SET status='APPROVED', checker=?, approved_at=? WHERE id=?", (user, db.now(), rid))
+    db.audit(user, rid, 'NACH run approved', f'{len(f1)} rows for AllCloud')
+
+
+def send_back(rid, user, comment):
+    run = get_run(rid)
+    if run['status'] != 'PENDING':
+        raise NachError('Only a run waiting for approval can be sent back.')
+    if not (comment or '').strip():
+        raise NachError('Write a comment so Operations knows what to fix.')
+    rows = run['rows']
+    for r in rows:
+        r.pop('decided', None)
+    db.execute("UPDATE nach_runs SET status='REVIEW', rows=?, comment=?, files=NULL WHERE id=?", (json.dumps(rows), comment.strip(), rid))
+    db.audit(user, rid, 'NACH run sent back', comment.strip())
+
+
+def file1_downloaded(rid, user):
+    db.execute('UPDATE nach_runs SET f1_dl=1 WHERE id=?', (rid,))
+    db.audit(user, rid, 'File 1 downloaded', '')
+
+
+def mark_uploaded(rid, user):
+    run = get_run(rid)
+    if run['status'] not in ('APPROVED', 'DONE'):
+        raise NachError('Only an approved run can be marked as uploaded.')
+    if not run.get('f1_dl'):
+        raise NachError('Download File 1 first.')
+    db.execute("UPDATE nach_runs SET status='UPLOADED', uploaded_by=?, uploaded_at=? WHERE id=?", (user, db.now(), rid))
+    db.audit(user, rid, 'Marked as uploaded to AllCloud', '')
+
+
+def not_going(rows):
+    """Rows that will not go to File 1, with a short reason and a filter group."""
+    out = []
+    for r in rows:
+        if r['ok_for_file1'] and r.get('decision', 'Include') == 'Include':
+            continue
+        if r['ok_for_file1']:
+            reason, grp = 'Duplicate (excluded)', 'dup'
+        elif any(p.startswith('Check manually') for p in r['problems']):
+            reason, grp = 'Check manually: Reason Code and Status disagree', 'check'
+        elif not r['success']:
+            desc = r['orig'][8] if len(r['orig']) > 8 else ''
+            reason, grp = f"Not paid: {desc or 'code ' + (r.get('code') or '?')}", 'fail'
+        elif r['match'] != 'Matched':
+            reason, grp = r['match'], 'nf'
+        else:
+            reason, grp = '; '.join(r['problems']) or 'Not valid', 'bad'
+        o = r['orig']
+        out.append(dict(ref=r['umrn'], txn=r['txn'], name=o[3], amount=o[4], code=r.get('code', ''), status=r['status'], lan=r['lan'], reason=reason, group=grp))
+    return out
+
+
+def export_not_found(rid, path):
+    """Rows without a LAN (any status), for fixing the master."""
+    run = get_run(rid)
+    wb = Workbook(); ws = wb.active; ws.title = 'Unmatched UMRN'
+    ws.append(BANK_COLS + ['Matching Status'])
+    for r in run['rows']:
+        if r['match'] != 'Matched':
+            ws.append(list(r['orig']) + [r['match']])
+    _style(ws, text=True)
+    wb.save(path); return path
 
 
 def history():
     init()
     out = []
-    for r in db.rows('SELECT id, at, by_user, bank_file, status, summary, decisions, done_at FROM nach_runs ORDER BY at DESC'):
-        s = json.loads(r['summary']) if r['summary'] else {}
-        out.append(dict(Run=r['id'], Uploaded=r['at'], User=r['by_user'], File=r['bank_file'], Status=r['status'],
-                        Rows=s.get('Total bank rows', ''), **{'Paid (00)': s.get('Paid rows (code 00)', s.get('Status 00 rows', '')), 'To AllCloud': s.get('Rows ready for AllCloud', ''),
-                        'LAN not found': s.get('Paid, LAN not found', s.get('Unmatched rows', '')), 'Duplicate decisions': len(json.loads(r['decisions'])) if r['decisions'] else 0,
-                        'Amount to AllCloud ₹': s.get('Amount ready for AllCloud (₹)', ''), 'Completed': r['done_at'] or ''}))
+    for r in db.rows('SELECT * FROM nach_runs ORDER BY at DESC'):
+        sm = json.loads(r['summary']) if r['summary'] else {}
+        out.append(dict(Run=r['id'], Product=r.get('product') or '', Uploaded=r['at'], Maker=r.get('maker') or r['by_user'], Checker=r.get('checker') or '',
+                        File=r['bank_file'], Rows=sm.get('Total bank rows', ''), **{'Paid (00)': sm.get('Paid rows (code 00)', sm.get('Status 00 rows', '')),
+                        'To AllCloud': sm.get('Rows ready for AllCloud', ''), 'Amount ₹': sm.get('Amount ready for AllCloud (₹)', ''),
+                        'LAN not found': sm.get('Paid, LAN not found', sm.get('Unmatched rows', '')),
+                        'Status': STATUS_TEXT.get(r['status'], r['status'])}))
     return out
+
+
+def runs_with_status(*statuses):
+    init()
+    q = ','.join('?' * len(statuses))
+    return [r['id'] for r in db.rows(f'SELECT id FROM nach_runs WHERE status IN ({q}) ORDER BY at DESC', statuses)]
 
 
 def _style(ws, text=False):
