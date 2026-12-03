@@ -1,0 +1,9 @@
+# local data, database and real client files - never commit
+data/
+*.db
+.venv/
+__pycache__/
+*.pyc
+.streamlit/secrets.toml
+real_files/
+*.xlsb
