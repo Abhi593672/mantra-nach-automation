@@ -1,0 +1,207 @@
+# Mantra Capital – Collection Automation
+
+One web app with two systems (pick in the sidebar):
+
+- **NACH Collection Upload** – PRD **Section C** (see Part A below)
+- **UPI Reconciliation** – PRD **Section B** (see Part B below)
+
+---
+
+# Part A – ICICI NACH Collection Upload
+
+## A1. What it does
+
+| PRD requirement | In the app |
+|---|---|
+| LAN – Reference Number master (columns **LAN ID**, **Unique regi number**); first full upload, later only new rows; rows appended in Excel order; repeats kept; nothing deleted | **NACH · Master Upload** |
+| For each LAN only the number in its **last** row is used; older numbers are not accepted | automatic |
+| ICICI file: all 9 columns checked (upload stops and names a missing column); all rows kept | **NACH · ICICI File Upload** |
+| Unique_Registration_Number → LAN exact match from the master; blank, not found, only older number, or one number on more than one LAN → File 3 | automatic |
+| A row is **paid** only when **Reason Code = 00** and **Status = "Bill Payment Successful"**; if the two disagree the row is shown as "Check manually" and is not uploaded. Extra columns (e.g. a manual "Lan") are ignored | automatic |
+| Paid row with invalid amount or date → flagged, not in File 1 | automatic |
+| Duplicate Transaction ID (twice in the file, or already in File 1 of an earlier run) → Operations chooses **Include / Exclude** | review table before the files are made |
+| Processing summary (all 8 totals from the PRD) | shown on screen and saved |
+| File 1 AllCloud upload (exact 17 columns, Ledger `ICICI Bank`, voucher `TPSL-DD-MM-YYYY-NACH5287-ICIC`, Received Date as a real date dd/mm/yyyy), File 2 ICICI + LAN ID (all rows), File 3 LAN Not Found (paid rows only; headers only if none) | download buttons |
+| Processing history: date/time, user, file, counts, unmatched, duplicate decisions, the three files; re-upload = new entry | **NACH · Processing History** |
+
+## A2. Daily use
+
+1. **First time:** *NACH · Master Upload* → upload the full master (columns **LAN ID**, **Unique regi number**; an empty template can be downloaded there).
+2. Each ICICI file: *NACH · ICICI File Upload* → upload → **Check file** → review the summary and any duplicates → tick → **Create the three files** → download.
+3. Upload **File 1** into AllCloud yourself.
+4. If File 3 has rows: add the missing LAN – reference number rows on *Master Upload*, then upload the **same** ICICI file again. The new run only puts the newly matched rows into File 1; rows already put into File 1 earlier are flagged as duplicates and excluded by default.
+
+## A3. Test data
+
+Create the dummy files with `python tools/make_nach_sample.py` (written to `sample_data/nach/`): a 2,034-row master (re-mandated LANs, repeated rows, one number on two LANs, one blank row), a 21-row next-month master, and a 77-row ICICI file in the real ICICI format with every case.
+First run: 77 rows, 67 paid (code 00), 57 to AllCloud (₹1,95,850), 7 paid but LAN not found, 1 "Check manually" (Reason Code 00 but Status Failed), 2 bad amount/date, 1 duplicate excluded.
+After adding the next-month rows and uploading the same file again, only the newly matched rows go to File 1; rows already in an earlier File 1 are excluded by default.
+
+## A4. Agreed rules (from Mantra's real files)
+
+- The ICICI file's **Unique_Registration_Number** is Mantra's reference number (not the 20-character NPCI UMRN); the master maps it to the LAN.
+- Paid = **Reason Code 00** and **Status "Bill Payment Successful"** (codes 04, 21, 51, 68, 70 … are failed debits).
+- Ledger Name `ICICI Bank`; voucher ends in `ICIC` as in the AllCloud template (set `NACH_VOUCHER_BANK = "ICICI"` to change).
+- Received Date is a real Excel date shown dd/mm/yyyy; the voucher contains the date as DD-MM-YYYY text.
+- ICICI dates may be text (`10-11-2026 00:00:00`) or real dates; both are read.
+
+---
+
+# Part B – UPI Collection Reconciliation
+
+Automates **Section B** of the *Process Solution and PRD*: match ICICI bank UPI credits with the WhatsApp
+payment screenshots and the AllCloud Collection Report, then produce the **Matching File**, the
+**AllCloud Upload File** (17-column template) and the **Exception File**.
+
+Prepared by Sigmoid Frogs. Version 0.1 (working prototype, tested on dummy data).
+
+---
+
+## 1. What it does
+
+| Step (PRD) | In the app | Status |
+|---|---|---|
+| Login: Accounts / Operations / Admin (shared by both systems) | Login page, role-based buttons | ✅ |
+| 1. Daily session, upload bank + AllCloud, validate columns/dates, Session ID | **Daily Session** | ✅ |
+| 2. Select date range, Download WhatsApp Payments, count errors and duplicates | **WhatsApp Download** | ✅ via WhatsApp export ZIP · ⏳ RPA after access test |
+| 3. LAN ID from caption, or the same sender's next message; ambiguity = exception | automatic | ✅ |
+| 4. OCR: UTR, amount, date, time, status; keep original text | automatic (Tesseract) | ✅ |
+| 5. Start Matching with confirmation, session lock | **Start Matching** | ✅ |
+| 6. Classify every bank row (eligible credit / non-collection / debit), UTR from remarks | automatic | ✅ |
+| 7. Exact UTR + exact amount + success status + date rule + reliable LAN | automatic | ✅ |
+| 8. Cases A (already in AllCloud), B (new upload), C (Override Required), D (other mismatch) | automatic | ✅ |
+| 9. Duplicates (same session and earlier sessions), screenshot-only payments, failed downloads | automatic | ✅ |
+| 10. Three Excel files, exact 17-column upload template | **Reports** | ✅ |
+| 11. Validation, then the session closes automatically | automatic | ✅ |
+| 12. Session history, logs, who did what, Admin restart | **Session History**, **Admin** | ✅ |
+
+**Screens:** Login · Daily Session · WhatsApp Download · Downloaded Payments (screenshot viewer + OCR) ·
+Start Matching · Results · Reports · Session History · Admin (users, failed-run restart, technical log, configuration).
+
+## 2. Install and run
+
+**Needs:** Python 3.10+, and the **Tesseract OCR** engine.
+
+- **Windows:** install Tesseract from https://github.com/UB-Mannheim/tesseract/wiki (default path
+  `C:\Program Files\Tesseract-OCR`, add it to PATH). Then double-click `run_windows.bat`.
+- **Linux server:** `sudo apt install tesseract-ocr`, then `./run_linux.sh`.
+
+Open **http://localhost:8501** (or http://SERVER-IP:8501 from other PCs on the office network).
+
+**Default users (change the passwords on the Admin page on day one):**
+
+| User | Password | Role |
+|---|---|---|
+| admin | admin123 | Admin |
+| accounts | accounts123 | Accounts (uploads the bank statement) |
+| operations | ops123 | Operations (AllCloud report, WhatsApp download, Start Matching) |
+
+All data is kept in the `data/` folder (SQLite database + every session's inputs, screenshots and output files), or in PostgreSQL when `DATABASE_URL` is set (see Deploy). Back it up.
+
+## 3. Daily use
+
+1. **Accounts** logs in → *Daily Session* → **Create new session** → uploads the ICICI statement.
+2. **Operations** logs in → uploads the AllCloud Collection Report.
+3. **Operations** → *WhatsApp Download* → picks the date range → uploads the group export → **Download WhatsApp Payments**.
+   On the dedicated company phone: open the collection group → ⋮ → More → **Export chat** → **Include media** → save/share the ZIP.
+4. Check *Downloaded Payments* (problems filter, screenshot viewer).
+5. *Start Matching* → tick the confirmation → **Start Matching**. The session locks, matches, validates and closes.
+6. *Reports* → download the three files, or the ZIP with screenshots (the screenshot links in Excel then open the image).
+   Upload the AllCloud Upload File into AllCloud yourself; work through the Exception File.
+
+## 4. Try it with the dummy data
+
+`sample_data/` has an invented bank statement, AllCloud report and WhatsApp export that cover every case:
+
+| Expected result | Example |
+|---|---|
+| Matched / Already in AllCloud | MC00104521 |
+| New AllCloud Upload | MC00104522 (LAN in the next message, another agent's message in between), MC00104530, MC00104562 |
+| Override Required | MC00104531 (AllCloud has a different UTR) |
+| AllCloud mismatch | MC00104532 (AllCloud amount differs) |
+| Amount mismatch | MC00104540 (bank ₹2,550, screenshot ₹2,500) |
+| LAN not reliable | two images then two LAN messages; an image with no LAN |
+| Screenshot missing | a UPI credit with no screenshot; a blurred screenshot |
+| Pending, unreadable, screenshot without bank credit, duplicate re-post, failed download | Priya / Kiran / Ravi messages |
+
+Command-line run (no UI): `python tools/run_cli.py sample_data/ICICI_Statement_01-12-2026.xlsx sample_data/AllCloud_Collection_01-12-2026.xlsx "sample_data/WhatsApp Chat - Mantra Collections.zip" 2026-12-01 2026-12-01`
+Re-running the same files shows the duplicate protection (screenshots flagged "Previously processed", payments flagged "Already prepared for upload").
+
+## 5. Assumptions to confirm with Mantra (all in `config.json`)
+
+| # | Assumption | Setting |
+|---|---|---|
+| 1 | LAN ID format is `MC` + 8 digits | `lan_regex` |
+| 2 | "Normal date rule": screenshot date and bank date within **±1 day** (Case C uses the exact same calendar date, as the PRD says) | `date_tolerance_days` |
+| 3 | A separate LAN message must come from the same sender within **30 minutes** of the image | `lan_pairing_window_minutes` |
+| 4 | ICICI statement columns: *Transaction Date, Transaction Remarks, Withdrawal Amount, Deposit Amount*; UPI credits have remarks starting `UPI/` with the 12-digit UTR | `bank` |
+| 5 | AllCloud report columns: *AgreementNo, Received Date, Received Amount, Voucher Number (UTR), Channel* | `allcloud` |
+| 6 | Upload template values (Ledger Name **ICICI Bank(Fixed)**, Channel UPI, Payment Type EMI…) exactly as in the PRD | `upload_template` |
+| 7 | WhatsApp export dates are day/month/year (Indian phones) | `ExportZipSource(date_order)` |
+
+The first real files from Mantra should be run through the system once to confirm these (a 1-hour check).
+
+## 6. WhatsApp access: why the export ZIP first
+
+WhatsApp has no official API to read group chats. A bot on WhatsApp Web works but can get the number
+restricted, and the PRD itself (rule 16.9) says access must be tested before development. So:
+
+- **Now:** the official *Export chat → Include media* ZIP from the dedicated company phone. Same data (sender,
+  time, caption, LAN messages, images), no bot, no risk. About 1 minute per day.
+- **After the access test:** `engine/whatsapp.py → WhatsAppWebRPASource` (Playwright, persistent logged-in profile,
+  user-triggered, date range). It returns the same records, so nothing else changes.
+
+## 7. Known limits of this prototype
+
+- OCR is tuned on Google Pay, PhonePe and Paytm layouts. Run 50–100 real screenshots to tune it before go-live.
+  The system never guesses: anything it can't read goes to the Exception File.
+- An OCR misread of the ₹ sign as a leading "7" is accepted **only** when UTR matches exactly and removing the
+  "7" gives the exact bank amount. This is noted in the Reason column.
+- Single-server app (Streamlit + SQLite), fine for one office team. For many users or remote access,
+  host it on an internal server behind the office VPN/HTTPS.
+
+## 8. Project layout
+
+```
+app.py                  web app (UPI screens, login, admin)
+nach_pages.py           NACH screens
+config.json             formats, rules and template values
+engine/
+  sources.py            ICICI statement + AllCloud report readers and validation
+  whatsapp.py           WhatsApp export ZIP reader + RPA placeholder
+  lan.py                LAN ID pairing rules
+  ocr.py                screenshot OCR and field extraction
+  matcher.py            matching cases A/B/C/D, duplicates, exceptions
+  outputs.py            the three Excel files
+  service.py            session workflow, lock, validation, close, restart
+  db.py                 storage (SQLite or PostgreSQL), users, audit log, stored files
+  nach.py               NACH: master, matching, duplicates, three files, history
+tools/make_sample_data.py   creates the dummy test files
+tools/run_cli.py            command-line run (UPI)
+tools/make_nach_sample.py   creates the NACH dummy files
+sample_data/            dummy inputs (created by the tools, not stored in git)
+```
+
+---
+
+# Deploy (test online, then AWS)
+
+The app keeps its data in **one database chosen by one setting**, `DATABASE_URL`:
+
+| Where | Setting |
+|---|---|
+| One PC (testing) | leave it out → local file `data/recon.db` |
+| Supabase / AWS RDS / office PostgreSQL | `DATABASE_URL = "postgresql://user:password@host:5432/postgres"` |
+
+Tables are created automatically on first start. Output files are also saved in the database, so a cloud restart loses nothing.
+Moving to another PostgreSQL later: back up and restore (`pg_dump` / `pg_restore`), then change `DATABASE_URL`.
+
+**Streamlit Community Cloud (test):** share.streamlit.io → New app → this repo, branch `main`, file `app.py` →
+Advanced settings → Secrets → paste the lines from `.streamlit/secrets.toml.example` with real values.
+For Supabase use the **Session pooler** connection string (Project → Connect).
+`packages.txt` installs Tesseract (OCR for the UPI part).
+
+**Use dummy data only** on test hosting. Real customer files go only on Mantra-approved hosting (AWS Mumbai).
+
+Sample files are not stored in git; create them with `python tools/make_nach_sample.py` and `python tools/make_sample_data.py`.
+Put the Mantra logo at `engine/logo.png` (optional).
