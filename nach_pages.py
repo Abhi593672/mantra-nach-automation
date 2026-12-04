@@ -143,7 +143,12 @@ def render(page, user, role, go):
                 res = st.session_state.get('mresult')
                 if res:
                     ui.banner(f"<b>{ui.esc(res['detected'])}</b><br>{res['read']:,} rows read · {res['added']:,} new · {res['known']:,} already known · "
-                              f"{len(res['conflicts'])} conflicts (batch {res['batch']})", 'good' if not res['conflicts'] else 'warn')
+                              f"{len(res['conflicts'])} conflicts · {res['skipped']:,} skipped (batch {res['batch']})",
+                              'good' if not (res['conflicts'] or res['skipped']) else 'warn')
+                    if res['skipped']:
+                        st.markdown(f"**{res['skipped']} row(s) skipped**: a LAN or a reference number is missing. Fill them in and upload those rows again.")
+                        st.dataframe(pd.DataFrame([{'Excel row': n, 'LAN ID': l or '(blank)', 'Unique regi number': u or '(blank)', 'Why skipped': why}
+                                                   for n, l, u, why in res['problems']]), hide_index=True, width='stretch')
                     if res['conflicts']:
                         st.dataframe(pd.DataFrame([{'Reference number': r, 'LAN already in master': a, 'LAN in this file': b, 'What happens': 'Not used until fixed'}
                                                    for r, a, b in res['conflicts']]), hide_index=True, width='stretch')
@@ -177,7 +182,7 @@ def render(page, user, role, go):
                 st.markdown('**Upload batches**')
                 st.dataframe(pd.DataFrame([{'Batch': x['id'], 'Source': x.get('source') or 'Master sheet', 'File': x['file'], 'By': x['by_user'], 'At': x['at'],
                                             'Rows read': x.get('rows_read') or x['added'], 'New': x['added'], 'Already known': x.get('known') or 0,
-                                            'Conflicts': x.get('conflicts') or 0} for x in b]), hide_index=True, width='stretch')
+                                            'Conflicts': x.get('conflicts') or 0, 'Skipped': x.get('skipped') or 0} for x in b]), hide_index=True, width='stretch')
 
     # ------------------------------------------------------------ upload
     elif page == 'NACH · ICICI File Upload':
