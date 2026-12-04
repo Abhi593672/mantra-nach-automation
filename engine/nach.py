@@ -173,13 +173,16 @@ def _txt(v):
 
 
 def _pairs_from(rows, li, ri):
-    pairs = []
-    for r in rows:
+    """Returns (pairs, skipped). skipped = rows with a LAN but no reference number: (Excel row, LAN, reference, reason)."""
+    pairs, skipped = [], []
+    for n, r in enumerate(rows, start=1):
         lan = _txt(r[li]) if li < len(r) else ''
         ref = _txt(r[ri]) if ri < len(r) else ''
         if LAN_RE.match(lan) and ref:
             pairs.append((lan, ref))
-    return pairs
+        elif LAN_RE.match(lan):
+            skipped.append((n, lan, ref, 'Reference number blank'))
+    return pairs, skipped
 
 
 def _column_choices(sheets):
@@ -197,24 +200,24 @@ def _column_choices(sheets):
 
 
 def read_master_file(path, mode, cols=None):
-    """Returns (pairs, description). mode 'emi' = EMI DUE file, 'sheet' = two-column master.
+    """Returns (pairs, description, skipped rows). mode 'emi' = EMI DUE file, 'sheet' = two-column master.
     cols = (sheet name, LAN column index, reference column index) when the user picked them."""
     if cols:
         sheet, li, ri = cols
         rows = _sheet_rows(path, sheet).get(sheet, [])
-        pairs = _pairs_from(rows, li, ri)
+        pairs, skipped = _pairs_from(rows, li, ri)
         if not pairs:
             raise NachError('No LAN values (e.g. MCL…, BHN…) found in the chosen column.')
-        return pairs, f'Sheet {sheet} · chosen columns'
+        return pairs, f'Sheet {sheet} · chosen columns', skipped
     if mode == 'emi':
         sheets = _sheet_rows(path)
         main = next((n for n in sheets if n.strip().upper() == EMI_SHEET), None)
         if main:
             rows = sheets[main]
             filled = [r for r in rows if EMI_LAN_COL < len(r) and _txt(r[EMI_LAN_COL])]
-            pairs = _pairs_from(rows, EMI_LAN_COL, EMI_REF_COL)
+            pairs, skipped = _pairs_from(rows, EMI_LAN_COL, EMI_REF_COL)
             if pairs and len(pairs) >= 0.5 * max(len(filled) - 1, 1):
-                return pairs, f'Sheet {main} found · column B = LAN · column R = reference number'
+                return pairs, f'Sheet {main} found · column B = LAN · column R = reference number', skipped
         raise NeedColumns('The EMI DUE layout was not recognised (sheet MAIN, column B = LAN, column R = reference number). '
                           'Pick the sheet and the two columns once.', _column_choices(sheets))
     headers, rows, _ = _read_table(path)
@@ -222,17 +225,24 @@ def read_master_file(path, mode, cols=None):
     ui = next((i for i, h in enumerate(headers) if ' '.join(h.strip().lower().replace('_', ' ').split()) in REF_HEADERS), None)
     if li is None or ui is None:
         raise NachError('Master sheet must have two columns: "LAN ID" and "Unique regi number". Found: ' + ', '.join(h for h in headers if h))
-    pairs = [((r[li] if li < len(r) else '').strip().upper(), (r[ui] if ui < len(r) else '').strip().upper()) for r in rows]
-    return [(l, u) for l, u in pairs if l and u], 'Columns LAN ID and Unique regi number found'
+    pairs, skipped = [], []
+    for n, r in enumerate(rows, start=2):   # row 1 = headings
+        l = (r[li] if li < len(r) else '').strip().upper()
+        u = (r[ui] if ui < len(r) else '').strip().upper()
+        if l and u:
+            pairs.append((l, u))
+        elif l or u:
+            skipped.append((n, l, u, 'Reference number blank' if l else 'LAN ID blank'))
+    return pairs, 'Columns LAN ID and Unique regi number found', skipped
 
 
 def master_add(path, original_name, user, mode='sheet', cols=None):
     """Adds LAN <-> reference number rows. Exact pairs already current are not added again ('already known');
     a reference number that another LAN currently has is added but reported as a conflict (it is then not used for matching)."""
     init()
-    pairs, desc = read_master_file(path, mode, cols)
+    pairs, desc, skipped = read_master_file(path, mode, cols)
     if not pairs:
-        raise NachError('No valid rows found in the file.')
+        raise NachError('No valid rows found in the file.' + (f' {len(skipped)} row(s) had a LAN or a reference number missing.' if skipped else ''))
     lan_cur, umrn_lans, _ = current_map()
     seen, new, known, conflicts = set(), [], 0, []
     in_file = defaultdict(set)
@@ -256,12 +266,12 @@ def master_add(path, original_name, user, mode='sheet', cols=None):
     source = 'EMI DUE file' if mode == 'emi' else 'Master sheet'
     with db.conn() as c:  # one transaction: all rows of the batch or none
         c.execute('INSERT INTO nach_batches(id,file,by_user,at,added,skipped,notes,source,rows_read,known,conflicts) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-                  (bid, original_name, user, at, len(new), 0, desc, source, len(pairs), known, len(conflicts)))
+                  (bid, original_name, user, at, len(new), len(skipped), desc, source, len(pairs), known, len(conflicts)))
         c.executemany('INSERT INTO nach_master(lan,umrn,batch,file,by_user,at) VALUES(?,?,?,?,?,?)', [(l, u, bid, original_name, user, at) for l, u in new])
         c.executemany('INSERT INTO nach_conflicts VALUES(?,?,?,?,?)', [(bid, r, a, b, at) for r, a, b in conflicts])
-    db.audit(user, bid, 'NACH master rows added', f'{source} {original_name}: {len(pairs)} read, {len(new)} new, {known} known, {len(conflicts)} conflicts')
+    db.audit(user, bid, 'NACH master rows added', f'{source} {original_name}: {len(pairs)} read, {len(new)} new, {known} known, {len(conflicts)} conflicts, {len(skipped)} skipped')
     return dict(batch=bid, read=len(pairs), added=len(new), known=known, conflicts=conflicts, detected=desc, source=source,
-                skipped=0, problems=[])
+                skipped=len(skipped), problems=skipped)
 
 
 def conflicts():
@@ -277,7 +287,7 @@ def lookup(q):
 
 def batches():
     init()
-    return db.rows('SELECT id, source, file, by_user, at, rows_read, added, known, conflicts FROM nach_batches ORDER BY at DESC')
+    return db.rows('SELECT id, source, file, by_user, at, rows_read, added, known, conflicts, skipped FROM nach_batches ORDER BY at DESC')
 
 
 def master_rows():
