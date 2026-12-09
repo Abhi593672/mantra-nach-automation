@@ -64,7 +64,7 @@ def classify(v: dict, n: int, keep: list, umrn_lans: dict, all_umrn: set) -> dic
     )
     rec['lan'], rec['match'] = match_lan(umrn, umrn_lans)
     if rec['match'] == Match.NOT_FOUND and umrn in all_umrn:
-        rec['match_note'] = 'UMRN is only on an older row of the master'
+        rec['match_note'] = 'Reference ID is only on an older row of the master'
     rec['success'], problem = is_success(rec['code'], rec['status'])
     if problem:
         rec['problems'].append(problem)

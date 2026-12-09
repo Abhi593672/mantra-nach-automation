@@ -35,7 +35,7 @@ def _pairs_from(rows: list, li: int, ri: int):
         if LAN_RE.match(lan) and ref:
             pairs.append((lan, ref))
         elif LAN_RE.match(lan):
-            skipped.append((n, lan, ref, 'Reference number blank'))
+            skipped.append((n, lan, ref, 'Reference ID blank'))
     return pairs, skipped
 
 
@@ -74,7 +74,7 @@ def read_master_file(path: str, mode: str, cols=None):
             filled = [r for r in rows if len(r) > EMI_LAN_COL and norm(r[EMI_LAN_COL])]
             pairs, skipped = _pairs_from(rows, EMI_LAN_COL, EMI_REF_COL)
             if pairs and len(pairs) >= 0.5 * max(len(filled) - 1, 1):
-                return pairs, f'Sheet {main} found · column B = LAN · column R = reference number', skipped
+                return pairs, f'Sheet {main} found · column B = LAN · column R = Reference ID', skipped
         raise NeedColumns(
             'The EMI DUE layout was not recognised (sheet MAIN, column B = LAN, column R = reference '
             'number). Pick the sheet and the two columns once.',
@@ -86,7 +86,7 @@ def read_master_file(path: str, mode: str, cols=None):
     ui = next((i for i, h in enumerate(flat) if h in REF_HEADERS), None)
     if li is None or ui is None:
         raise NachError(
-            'Master sheet must have two columns: "LAN ID" and "UMRN Number" (or "Unique regi number"). '
+            'Master sheet must have two columns: "LAN ID" and "Reference ID" ("UMRN Number" and "Unique regi number" also work). '
             'Found: ' + ', '.join(h for h in headers if h)
         )
     pairs, skipped = [], []
@@ -96,8 +96,8 @@ def read_master_file(path: str, mode: str, cols=None):
         if lan and ref:
             pairs.append((lan, ref))
         elif lan or ref:
-            skipped.append((n, lan, ref, 'Reference number blank' if lan else 'LAN ID blank'))
-    return pairs, 'Columns LAN ID and UMRN found', skipped
+            skipped.append((n, lan, ref, 'Reference ID blank' if lan else 'LAN ID blank'))
+    return pairs, 'Columns LAN ID and Reference ID found', skipped
 
 
 # ---------------------------------------------------------------- the stored master
@@ -127,7 +127,7 @@ def master_add(path: str, original_name: str, user: str, mode: str = 'sheet', co
     init()
     pairs, desc, skipped = read_master_file(path, mode, cols)
     if not pairs:
-        extra = f' {len(skipped)} row(s) had a LAN or a reference number missing.' if skipped else ''
+        extra = f' {len(skipped)} row(s) had a LAN or a Reference ID missing.' if skipped else ''
         raise NachError('No valid rows found in the file.' + extra)
     lan_cur, _, _ = current_map()
     repeated = 0
@@ -213,7 +213,7 @@ def master_template(path: str) -> str:
     wb = Workbook()
     ws = wb.active
     ws.title = 'Master'
-    ws.append(['LAN ID', 'UMRN Number'])
+    ws.append(['LAN ID', 'Reference ID (UMRN)'])
     for c in ws[1]:
         c.font = Font(bold=True)
     ws.column_dimensions['A'].width = 18
@@ -229,13 +229,13 @@ def master_export(path: str) -> str:
     wb = Workbook()
     ws = wb.active
     ws.title = 'All rows'
-    ws.append(['Row', 'LAN ID', 'UMRN', 'Used for matching?', 'Batch', 'File', 'Uploaded by', 'Uploaded at'])
+    ws.append(['Row', 'LAN ID', 'Reference ID (UMRN)', 'Used for matching?', 'Batch', 'File', 'Uploaded by', 'Uploaded at'])
     for r in rows:
         used = 'Yes (last row)' if last[r['lan']] == r['seq'] else 'No'
         ws.append([r['seq'], r['lan'], r['umrn'], used, r['batch'], r['file'], r['by_user'], r['at']])
     style(ws)
-    ws2 = wb.create_sheet('Current UMRN per LAN')
-    ws2.append(['LAN ID', 'UMRN used for matching'])
+    ws2 = wb.create_sheet('Current Reference ID per LAN')
+    ws2.append(['LAN ID', 'Reference ID used for matching'])
     for lan, u in lan_cur.items():
         ws2.append([lan, u])
     style(ws2)

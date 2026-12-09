@@ -54,11 +54,18 @@ def test_blank_cells_are_reported_not_silently_dropped(tmp_path):
         master_file(tmp_path, [('MCL10001', 'UMRN001'), ('MCL10002', None), (None, 'UMRN009')]), 'm.xlsx', 'ops'
     )
     assert res['read'] == 1 and res['skipped'] == 2
-    assert [p[3] for p in res['problems']] == ['Reference number blank', 'LAN ID blank']
+    assert [p[3] for p in res['problems']] == ['Reference ID blank', 'LAN ID blank']
 
 
 @pytest.mark.parametrize(
-    'header', [('LAN ID', 'UMRN Number'), ('LAN ID', 'Unique regi number'), ('LAN ID', 'Unique_Registration_Number')]
+    'header',
+    [
+        ('LAN ID', 'Reference ID'),
+        ('LAN ID', 'Reference ID (UMRN)'),
+        ('LAN ID', 'UMRN Number'),
+        ('LAN ID', 'Unique regi number'),
+        ('LAN ID', 'Unique_Registration_Number'),
+    ],
 )
 def test_accepted_master_headings(tmp_path, header):
     res = nach.master_add(master_file(tmp_path, [('MCL10001', 'UMRN001')], header=header), 'm.xlsx', 'ops')

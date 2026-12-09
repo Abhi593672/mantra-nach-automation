@@ -48,6 +48,10 @@ DATE_FORMATS = [
 # ---------------------------------------------------------------- LAN - UMRN master (step 2)
 LAN_HEADERS = ('lan id', 'lan', 'lan_id', 'agreementno', 'agreement no')
 REF_HEADERS = (
+    'reference id',
+    'reference id (umrn)',
+    'ref id',
+    'reference no',
     'unique regi number',
     'unique registration number',
     'unique reg number',
