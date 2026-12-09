@@ -1,0 +1,197 @@
+"""A NACH run: upload and check (maker), send for approval, approve or send back (checker), mark as uploaded."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+from collections import defaultdict
+
+from .. import db
+from . import outputs
+from .excel import find_col, read_table
+from .master import current_map
+from .matching import classify, in_file1, mark_duplicates, summary, unmatched
+from .rules import BANK_COLS, STATUS_TEXT, TEXT_COLS, NachError, RunStatus, approval_on
+from .store import folder, init, next_id
+
+APPROVAL_OFF_USER = '(approval off)'
+
+
+def _product(file_name: str) -> str:
+    up = file_name.upper()
+    return 'SBL' if 'SBL' in up else 'SGL' if 'SGL' in up else ''
+
+
+def _keep_original(raw, idx: dict, v: dict) -> list:
+    """Original values for Files 2/3: numbers stay numbers, codes such as '00' stay exactly as shown."""
+    out = []
+    for c in BANK_COLS:
+        rv = raw[idx[c]] if raw is not None and idx[c] < len(raw) else None
+        is_number = isinstance(rv, (int, float)) and not isinstance(rv, bool)
+        out.append(rv if is_number and c not in TEXT_COLS else v[c])
+    return out
+
+
+def analyse(path: str, original_name: str, user: str) -> str:
+    """Steps 3-5: read the ICICI file, check the nine columns, match every row, flag duplicates. Returns the run id."""
+    init()
+    headers, rows, raws = read_table(path)
+    raws = raws or [None] * len(rows)
+    idx = {c: find_col(headers, c) for c in BANK_COLS}
+    missing = [c for c, i in idx.items() if i is None]
+    if missing:
+        raise NachError('Upload stopped. Missing column(s) in the ICICI file: ' + ', '.join(missing))
+    _, umrn_lans, all_umrn = current_map()
+    out = []
+    for n, (r, raw) in enumerate(zip(rows, raws, strict=True), start=1):
+        v = {c: (r[idx[c]] if idx[c] < len(r) else '') for c in BANK_COLS}
+        out.append(classify(v, n, _keep_original(raw, idx, v), umrn_lans, all_umrn))
+    earlier = defaultdict(list)
+    for p in db.rows('SELECT txn_id, run_id FROM nach_uploaded'):
+        earlier[p['txn_id']].append(p['run_id'])
+    mark_duplicates(out, earlier)
+    rid = next_id('NR', 'nach_runs')
+    dst = os.path.join(folder('runs', rid), os.path.basename(original_name))
+    shutil.copy(path, dst)
+    db.store_file(dst)
+    db.execute(
+        'INSERT INTO nach_runs(id,at,by_user,bank_file,stored,status,rows,product,maker) VALUES(?,?,?,?,?,?,?,?,?)',
+        (rid, db.now(), user, original_name, dst, RunStatus.REVIEW, json.dumps(out), _product(original_name), user),
+    )
+    db.audit(user, rid, 'NACH file uploaded and checked', f'{original_name}: {len(out)} rows')
+    return rid
+
+
+def get_run(rid: str):
+    r = db.one('SELECT * FROM nach_runs WHERE id=?', (rid,))
+    if r:
+        r['rows'] = json.loads(r['rows'] or '[]')
+        for k in ('summary', 'decisions', 'files'):
+            r[k] = json.loads(r[k]) if r[k] else None
+    return r
+
+
+def pending_duplicates(rid: str) -> list:
+    return [r for r in get_run(rid)['rows'] if r['dup_group'] and r['ok_for_file1']]
+
+
+def generate(rid: str, decisions: dict, user: str):
+    """Maker step: apply the duplicate decisions, create the three files and send the run for approval.
+    With approval switched off by Admin, File 1 is released straight away."""
+    run = get_run(rid)
+    if run['status'] != RunStatus.REVIEW:
+        raise NachError('This run was already sent for approval. Upload the ICICI file again to create a new run.')
+    rows = run['rows']
+    for r in rows:
+        if r['dup_group'] and r['ok_for_file1']:
+            r['decision'] = decisions.get(str(r['n']), decisions.get(r['n'], r.get('decision', 'Exclude')))
+            r['decided'] = True
+    files = outputs.write_all(rows, folder('runs', rid), rid)
+    for p in files:
+        db.store_file(p)
+    sm = summary(rows)
+    dec = {str(r['n']): dict(txn=r['txn'], decision=r['decision'], reason=r['dup_reason']) for r in rows if r.get('decided')}
+    db.execute(
+        'UPDATE nach_runs SET status=?, rows=?, summary=?, decisions=?, files=?, done_at=?, maker=?, comment=NULL WHERE id=?',
+        (RunStatus.PENDING, json.dumps(rows), json.dumps(sm), json.dumps(dec), json.dumps(files), db.now(), user, rid),
+    )
+    db.audit(user, rid, 'NACH run sent for approval' if approval_on() else 'NACH files created', sm)
+    if not approval_on():
+        approve(rid, APPROVAL_OFF_USER)
+    return sm, files
+
+
+def approve(rid: str, user: str) -> None:
+    """Checker step. The maker cannot approve. Records File 1 transactions so later runs flag them as duplicates."""
+    run = get_run(rid)
+    if run['status'] != RunStatus.PENDING:
+        raise NachError('Only a run waiting for approval can be approved.')
+    if user == (run.get('maker') or run['by_user']) and user != APPROVAL_OFF_USER:
+        raise NachError('You sent this run, so you cannot approve it. Another Checker or Admin must approve.')
+    f1 = [r for r in run['rows'] if in_file1(r)]
+    clash = {c['txn_id']: c['run_id'] for c in db.rows('SELECT txn_id, run_id FROM nach_uploaded WHERE run_id<>?', (rid,))}
+    again = [r['txn'] for r in f1 if r['txn'] in clash]
+    if again:
+        raise NachError(
+            f'{len(again)} transaction(s) were approved in another run meanwhile '
+            f'(e.g. {again[0]} in {clash[again[0]]}). Send this run back.'
+        )
+    db.executemany(
+        'INSERT INTO nach_uploaded VALUES(?,?,?,?,?,?)',
+        [(r['txn'], rid, r['lan'], r['amount'], r['date'], db.now()) for r in f1 if r['txn']],
+    )
+    db.execute('UPDATE nach_runs SET status=?, checker=?, approved_at=? WHERE id=?', (RunStatus.APPROVED, user, db.now(), rid))
+    db.audit(user, rid, 'NACH run approved', f'{len(f1)} rows for AllCloud')
+
+
+def send_back(rid: str, user: str, comment: str) -> None:
+    run = get_run(rid)
+    if run['status'] != RunStatus.PENDING:
+        raise NachError('Only a run waiting for approval can be sent back.')
+    if not (comment or '').strip():
+        raise NachError('Write a comment so Operations knows what to fix.')
+    rows = run['rows']
+    for r in rows:
+        r.pop('decided', None)
+    db.execute(
+        'UPDATE nach_runs SET status=?, rows=?, comment=?, files=NULL WHERE id=?',
+        (RunStatus.REVIEW, json.dumps(rows), comment.strip(), rid),
+    )
+    db.audit(user, rid, 'NACH run sent back', comment.strip())
+
+
+def file1_downloaded(rid: str, user: str) -> None:
+    db.execute('UPDATE nach_runs SET f1_dl=1 WHERE id=?', (rid,))
+    db.audit(user, rid, 'File 1 downloaded', '')
+
+
+def mark_uploaded(rid: str, user: str) -> None:
+    run = get_run(rid)
+    if run['status'] not in (RunStatus.APPROVED, RunStatus.DONE):
+        raise NachError('Only an approved run can be marked as uploaded.')
+    if not run.get('f1_dl'):
+        raise NachError('Download File 1 first.')
+    db.execute(
+        'UPDATE nach_runs SET status=?, uploaded_by=?, uploaded_at=? WHERE id=?', (RunStatus.UPLOADED, user, db.now(), rid)
+    )
+    db.audit(user, rid, 'Marked as uploaded to AllCloud', '')
+
+
+def unmatched_count(rows: list) -> int:
+    return len(unmatched(rows))
+
+
+def export_not_found(rid: str, path: str) -> str:
+    """The Review screen's 'Download unmatched list' (same content as File 3, available before approval)."""
+    return outputs.file3_unmatched(get_run(rid)['rows'], path)
+
+
+def history() -> list:
+    init()
+    out = []
+    for r in db.rows('SELECT * FROM nach_runs ORDER BY at DESC'):
+        sm = json.loads(r['summary']) if r['summary'] else {}
+        out.append(
+            {
+                'Run': r['id'],
+                'Product': r.get('product') or '',
+                'Uploaded': r['at'],
+                'Maker': r.get('maker') or r['by_user'],
+                'Checker': r.get('checker') or '',
+                'File': r['bank_file'],
+                'Rows': sm.get('Total bank rows', ''),
+                'Paid (00)': sm.get('Paid rows (code 00)', ''),
+                'To AllCloud': sm.get('Rows ready for AllCloud', ''),
+                'Amount ₹': sm.get('Amount ready for AllCloud (₹)', ''),
+                'LAN not found': sm.get('Paid, LAN not found', ''),
+                'Status': STATUS_TEXT.get(r['status'], r['status']),
+            }
+        )
+    return out
+
+
+def runs_with_status(*statuses: str) -> list:
+    init()
+    q = ','.join('?' * len(statuses))
+    return [r['id'] for r in db.rows(f'SELECT id FROM nach_runs WHERE status IN ({q}) ORDER BY at DESC', statuses)]
