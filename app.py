@@ -129,12 +129,26 @@ if 'user' not in st.session_state:
         st.warning(f'You were signed out after {IDLE_MINUTES} minutes of no activity.')
     login_screen()
     st.stop()
-st.session_state.last_seen = time.time()
+if not st.session_state.pop('auto_refresh', False):   # an automatic refresh is not activity
+    st.session_state.last_seen = time.time()
 user, role = st.session_state.user, st.session_state.role
 allowed = lambda k: role in CAN[k]
 if not can_view(role, st.session_state.get('page', 'home')):
     st.session_state.page = 'home'
 page = st.session_state.get('page', 'home')
+
+# ------------------------------------------------------------------ live updates
+@st.fragment(run_every=15)
+def watch_nach_runs():
+    """Every 15 s: if any NACH run changed status (sent, approved, sent back...), reload the page so
+    the Checker sees new runs and Operations sees approvals without signing in again."""
+    sig = nach.status_signature()
+    old = st.session_state.get('nach_sig')
+    st.session_state.nach_sig = sig
+    if old is not None and old != sig:
+        st.session_state.auto_refresh = True
+        st.rerun(scope='app')
+
 
 # ------------------------------------------------------------------ sidebar
 with st.sidebar:
@@ -160,6 +174,8 @@ with st.sidebar:
     st.markdown(f'<div class="sidefoot">Signed in as <b>{ui.esc(user)}</b> · {ui.esc(role)}<br>Collection Portal v1.0<br>Help: itdept@mantracapital.in</div>', unsafe_allow_html=True)
     if st.button('Sign out', key='logout', width='stretch'):
         db.audit(user, '', 'Signed out'); st.session_state.clear(); st.rerun()
+
+watch_nach_runs()
 
 # ------------------------------------------------------------------ home
 if page == 'home':
