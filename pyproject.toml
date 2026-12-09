@@ -1,0 +1,29 @@
+[project]
+name = "mantra-collection-portal"
+version = "1.1.0"
+description = "Mantra Capital collection portal: ICICI NACH upload and UPI reconciliation"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 130
+target-version = "py310"
+extend-exclude = ["sample_data", "sample_outputs", "data"]
+
+[tool.ruff.lint]
+# pyflakes, pycodestyle errors/warnings, import order, bugbear, simplifications
+select = ["F", "E", "W", "I", "B", "SIM"]
+ignore = ["E702", "E701", "SIM105", "SIM108"]
+
+[tool.ruff.lint.per-file-ignores]
+# Streamlit screens are kept compact on purpose (one statement per line would make them twice as long)
+"app.py" = ["E501", "B023", "SIM102"]
+"nach_pages.py" = ["E501", "B023", "SIM102"]
+"engine/*.py" = ["E501"]
+"tools/*.py" = ["E501"]
+
+[tool.ruff.format]
+quote-style = "single"
