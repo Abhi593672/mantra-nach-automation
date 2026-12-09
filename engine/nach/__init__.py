@@ -38,6 +38,7 @@ from .runs import (
     pending_duplicates,
     runs_with_status,
     send_back,
+    status_signature,
     unmatched_count,
 )
 from .store import init
@@ -72,6 +73,7 @@ __all__ = [
     'read_master_file',
     'runs_with_status',
     'send_back',
+    'status_signature',
     'summary',
     'unmatched_count',
     'voucher',

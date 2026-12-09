@@ -15,7 +15,7 @@ REACHED = {'REVIEW': 2, 'PENDING': 3, 'APPROVED': 5, 'DONE': 5, 'UPLOADED': 6}
 STATUS_KIND = {'REVIEW': 'info', 'PENDING': 'warn', 'APPROVED': 'good', 'DONE': 'good', 'UPLOADED': 'good'}
 SUB = {
     'NACH · Dashboard': 'Master status, current runs and the five steps of every NACH cycle.',
-    'NACH · Master Upload': "Turns ICICI's reference number into Mantra's LAN. Upload the month's EMI DUE file, or a two-column master sheet.",
+    'NACH · Master Upload': "Turns ICICI's UMRN into Mantra's LAN. Upload a master sheet (LAN ID + UMRN Number), or the month's EMI DUE file.",
     'NACH · ICICI File Upload': 'Upload the file ICICI sent. It is checked at once and the summary appears below.',
     'NACH · Review': 'Decide duplicates, look at every paid row that will not go to AllCloud, then send for approval.',
     'NACH · Approvals': 'A second person checks the run before File 1 can be downloaded.',
@@ -57,6 +57,18 @@ def _summary_cards(sm):
               ('Paid with bad amount/date', sm.get('Paid with bad amount/date', 0), '', 'bad' if sm.get('Paid with bad amount/date') else '')])
 
 
+def flash(text, kind='good'):
+    """Message that survives the page reload after an action (st.success would vanish with st.rerun)."""
+    st.session_state.nach_flash = (text, kind)
+
+
+def _show_flash():
+    msg = st.session_state.pop('nach_flash', None)
+    if msg:
+        ui.banner(msg[0], msg[1])
+        st.toast(msg[0].replace('<b>', '').replace('</b>', ''), icon='✅' if msg[1] == 'good' else 'ℹ️')
+
+
 def _run_line(run):
     reached = REACHED.get(run['status'], 1)
     ui.progress_line(f"Run {run['id']} · {run.get('product') or '—'} · {nach.STATUS_TEXT.get(run['status'], run['status'])}", FLOW, reached)
@@ -85,6 +97,7 @@ def _pick_run(statuses, label='Run'):
 
 def render(page, user, role, go):
     ui.header('ICICI NACH upload', TITLE[page], SUB[page])
+    _show_flash()
     maker = role in MAKERS
 
     # ------------------------------------------------------------ dashboard
@@ -97,7 +110,7 @@ def render(page, user, role, go):
                   ('Approved, not in AllCloud yet', len(appr), 'download File 1 and mark it', 'warn' if appr else '')])
         with st.container(border=True):
             st.markdown('**Every NACH cycle**')
-            st.markdown('<div class="mc-flow"><div><b>1. Master</b><br>Upload the month\'s EMI DUE file (or a master sheet)</div>'
+            st.markdown('<div class="mc-flow"><div><b>1. Master</b><br>Add new LAN + UMRN rows (master sheet)</div>'
                         '<div><b>2. ICICI file</b><br>Upload it; the summary appears at once</div><div><b>3. Review</b><br>Decide duplicates, send for approval</div>'
                         '<div><b>4. Approve</b><br>A Checker approves the run</div><div><b>5. AllCloud</b><br>Download File 1, upload it, mark as uploaded</div></div>', unsafe_allow_html=True)
         h = nach.history()
@@ -119,10 +132,11 @@ def render(page, user, role, go):
             if not maker:
                 st.info('Only Operations or Admin can change the master.')
             else:
-                mode = st.radio('What are you uploading?', ['emi', 'sheet'], horizontal=True,
-                                format_func=lambda m: 'EMI DUE file (recommended)' if m == 'emi' else 'Master sheet (LAN ID + UMRN Number)')
-                st.caption("The monthly \"EMI DUE FOR THE MONTH OF …\" Excel as it is: sheet MAIN, LAN from column B, reference number from column R."
-                           if mode == 'emi' else 'A two-column Excel: LAN ID and UMRN Number (or Unique regi number). Handy for quick fixes, e.g. the LANs from File 3.')
+                mode = st.radio('What are you uploading?', ['sheet', 'emi'], horizontal=True,
+                                format_func=lambda m: 'Master sheet (LAN ID + UMRN Number)' if m == 'sheet' else 'EMI DUE file')
+                st.caption('A two-column Excel: LAN ID and UMRN Number (or Unique regi number). Upload only the new rows each time; '
+                           'for a LAN with a new UMRN just add a new row, the latest row is used.'
+                           if mode == 'sheet' else "The monthly \"EMI DUE FOR THE MONTH OF …\" Excel as it is: sheet MAIN, LAN from column B, UMRN from column R.")
                 f = st.file_uploader('Master file', type=['xlsx', 'xlsm', 'xlsb', 'csv'] if mode == 'sheet' else ['xlsx', 'xlsm', 'xlsb'], key='mf_' + mode)
                 if f and st.button('Add to master', type='primary'):
                     st.session_state.mfile = (_save(f), f.name, mode)
@@ -266,9 +280,13 @@ def render(page, user, role, go):
                 if st.button('Send for approval' if appr else 'Create the three files', type='primary', disabled=not ok):
                     try:
                         nach.generate(run['id'], decisions, user)
-                        if not appr:
-                            st.session_state.nach_run = run['id']; go('NACH · Output Files')
-                        st.rerun()
+                        st.session_state.nach_run = run['id']
+                        if appr:
+                            flash(f"Run <b>{run['id']}</b> has been sent to the Checker for approval. It is now on their <b>Approvals</b> page; "
+                                  'you will see File 1 here as soon as it is approved.')
+                        else:
+                            flash(f"The three files for run <b>{run['id']}</b> are ready (approval is switched off).")
+                        go('NACH · Output Files'); st.rerun()
                     except Exception as e:
                         st.error(str(e))
 
@@ -299,12 +317,14 @@ def render(page, user, role, go):
         a, b = st.columns(2)
         if a.button('Approve', type='primary', width='stretch'):
             try:
-                nach.approve(run['id'], user); st.success('Approved. Operations can now download File 1.'); st.rerun()
+                nach.approve(run['id'], user)
+                flash(f"Run <b>{run['id']}</b> approved. Operations can now download File 1."); st.rerun()
             except Exception as e:
                 st.error(str(e))
         if b.button('Send back to Operations', width='stretch'):
             try:
-                nach.send_back(run['id'], user, cm); st.success('Sent back with your comment.'); st.rerun()
+                nach.send_back(run['id'], user, cm)
+                flash(f"Run <b>{run['id']}</b> sent back to Operations with your comment.", 'warn'); st.rerun()
             except Exception as e:
                 st.error(str(e))
         st.caption('The person who sent a run cannot approve it.')
@@ -343,7 +363,8 @@ def render(page, user, role, go):
                 c1.markdown('Uploaded File 1 into AllCloud? Mark it so everyone knows it is done.')
                 if c2.button('Mark as uploaded to AllCloud', type='primary', width='stretch'):
                     try:
-                        nach.mark_uploaded(run['id'], user); st.rerun()
+                        nach.mark_uploaded(run['id'], user)
+                        flash(f"Run <b>{run['id']}</b> marked as uploaded to AllCloud."); st.rerun()
                     except Exception as e:
                         st.error(str(e))
         if approved and files:

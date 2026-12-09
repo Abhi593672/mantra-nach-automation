@@ -195,3 +195,9 @@ def runs_with_status(*statuses: str) -> list:
     init()
     q = ','.join('?' * len(statuses))
     return [r['id'] for r in db.rows(f'SELECT id FROM nach_runs WHERE status IN ({q}) ORDER BY at DESC', statuses)]
+
+
+def status_signature() -> tuple:
+    """Cheap fingerprint of every run's status; changes when any run is created, sent, approved, sent back or uploaded."""
+    init()
+    return tuple((r['id'], r['status']) for r in db.rows('SELECT id, status FROM nach_runs ORDER BY id'))
