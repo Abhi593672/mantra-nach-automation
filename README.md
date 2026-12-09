@@ -23,20 +23,20 @@ One web app with two systems (pick in the sidebar):
 
 | PRD requirement | In the app |
 |---|---|
-| LAN – Reference Number master (columns **LAN ID**, **Unique regi number**); first full upload, later only new rows; rows appended in Excel order; repeats kept; nothing deleted | **NACH · Master Upload** |
+| LAN – UMRN master (columns **LAN ID**, **UMRN Number** / Unique regi number, or the monthly EMI DUE file); rows appended in Excel order; **repeated rows kept**; nothing deleted | **NACH · Master Upload** |
 | For each LAN only the number in its **last** row is used; older numbers are not accepted | automatic |
 | ICICI file: all 9 columns checked (upload stops and names a missing column); all rows kept | **NACH · ICICI File Upload** |
-| Unique_Registration_Number → LAN exact match from the master; blank, not found, only older number, or one number on more than one LAN → File 3 | automatic |
+| Unique_Registration_Number (UMRN) → LAN exact match against the latest UMRN of each LAN. File 3 Matching Status: **LAN Not Found** (not in master / only an older UMRN), **UMRN Missing**, **More Than One LAN Found** | automatic |
 | A row is **paid** only when **Reason Code = 00** and **Status = "Bill Payment Successful"**; if the two disagree the row is shown as "Check manually" and is not uploaded. Extra columns (e.g. a manual "Lan") are ignored | automatic |
 | Paid row with invalid amount or date → flagged, not in File 1 | automatic |
 | Duplicate Transaction ID (twice in the file, or already in File 1 of an earlier run) → Operations chooses **Include / Exclude** | review table before the files are made |
 | Processing summary (all 8 totals from the PRD) | shown on screen and saved |
-| File 1 AllCloud upload (exact 17 columns, Ledger `ICICI Bank`, voucher `TPSL-DD-MM-YYYY-NACH5287-ICIC`, Received Date as a real date dd/mm/yyyy), File 2 ICICI + LAN ID (all rows), File 3 **Unmatched UMRN Report** (every row without a LAN, any status, plus "Check manually" rows; headers only if none) | download buttons |
+| File 1 AllCloud upload (exact 17 columns, Ledger `ICICI Bank`, voucher `TPSL-DD-MM-YYYY-NACH5287-ICIC`, Received Date as a real date dd/mm/yyyy), File 2 ICICI + LAN ID (all rows), File 3 **Unmatched UMRN Report** (every row without a LAN, any status, with its Matching Status; headers only if none) | download buttons |
 | Processing history: date/time, user, file, counts, unmatched, duplicate decisions, the three files; re-upload = new entry | **NACH · Processing History** |
 
 ## A2. Daily use
 
-1. **First time:** *NACH · Master Upload* → upload the full master (columns **LAN ID**, **Unique regi number**; an empty template can be downloaded there).
+1. **First time:** *NACH · Master Upload* → upload the month's **EMI DUE file**, or a master sheet with columns **LAN ID**, **UMRN Number** (an empty template can be downloaded there).
 2. Each ICICI file: *NACH · ICICI File Upload* → upload (checked at once) → *Review*: decide duplicates → tick → **Send for approval** → a Checker approves → *Output files*: download File 1. (Admin can switch approval off: then the button is **Create the three files**.)
 3. Upload **File 1** into AllCloud yourself.
 4. If File 3 has rows: add the missing LAN – reference number rows on *Master Upload*, then upload the **same** ICICI file again. The new run only puts the newly matched rows into File 1; rows already put into File 1 earlier are flagged as duplicates and excluded by default.
@@ -54,6 +54,27 @@ After adding the next-month rows and uploading the same file again, only the new
 - Ledger Name `ICICI Bank`; voucher ends in `ICIC` as in the AllCloud template (set `NACH_VOUCHER_BANK = "ICICI"` to change).
 - Received Date is a real Excel date shown dd/mm/yyyy; the voucher contains the date as DD-MM-YYYY text.
 - ICICI dates may be text (`10-11-2026 00:00:00`) or real dates; both are read.
+
+## A5. Code structure and tests
+
+```
+engine/nach/
+  rules.py     every fixed value of the process document (columns, success rule, statuses, AllCloud template)
+  store.py     database tables
+  excel.py     reading / writing Excel and CSV
+  master.py    step 2  LAN - UMRN master
+  matching.py  steps 4-5 matching, success check, duplicates, summary (pure functions)
+  outputs.py   File 1, File 2, File 3
+  runs.py      upload & check -> send for approval -> approve / send back -> mark as uploaded
+tests/         one test per rule of the process document (made-up data only)
+```
+
+* `pytest` runs all tests; `ruff check engine/nach tests nach_pages.py` checks code style.
+  Both run automatically on GitHub for every push (`.github/workflows/tests.yml`).
+* Real files are checked **only on a PC**, never on GitHub or the test site:
+  `python tools/check_nach_real_files.py MASTER.xlsx "NACH-SBL COLLECTION.xlsx" "NACH-SGL COLLECTION.xlsx"`
+  (add `--emi` when the master is an EMI DUE file). If an ICICI file has the client's own "Lan" column, every row is
+  compared with it and a row-by-row Excel report is written.
 
 ---
 
@@ -179,10 +200,12 @@ engine/
   outputs.py            the three Excel files
   service.py            session workflow, lock, validation, close, restart
   db.py                 storage (SQLite or PostgreSQL), users, audit log, stored files
-  nach.py               NACH: master, matching, duplicates, three files, history
+  nach/                 NACH package: rules, master, matching, outputs, runs (see A5)
+tests/                  NACH tests (pytest), made-up data only
 tools/make_sample_data.py   creates the dummy test files
 tools/run_cli.py            command-line run (UPI)
 tools/make_nach_sample.py   creates the NACH dummy files
+tools/check_nach_real_files.py  checks matching on real files, on a PC only
 sample_data/            dummy inputs (created by the tools, not stored in git)
 ```
 
