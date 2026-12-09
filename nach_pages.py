@@ -1,9 +1,12 @@
 """Screens for the ICICI NACH Collection Upload (PRD Section C) with maker–checker approval."""
-import os, tempfile
+import os
+import tempfile
+
 import pandas as pd
 import streamlit as st
-from engine import nach, db
+
 import ui
+from engine import db, nach
 
 MAKERS = ('Operations', 'Admin')
 CHECKERS = ('Checker', 'Admin')
@@ -109,7 +112,7 @@ def render(page, user, role, go):
         cf = nach.conflicts()
         rows = nach.master_rows()
         ui.cards([('LANs in master', f'{len(lan_cur):,}'), ('Rows stored', f'{len(rows):,}'),
-                  ('LANs with a newer number', sum(1 for v in pd.Series([r['lan'] for r in rows]).value_counts() if v > 1) if rows else 0),
+                  ('LANs with a newer number', nach.lans_with_new_number(rows)),
                   ('Conflicts to check', len(cf), '', 'warn' if cf else '')])
         with st.container(border=True):
             st.markdown('**Add rows to the master**')
@@ -117,9 +120,9 @@ def render(page, user, role, go):
                 st.info('Only Operations or Admin can change the master.')
             else:
                 mode = st.radio('What are you uploading?', ['emi', 'sheet'], horizontal=True,
-                                format_func=lambda m: 'EMI DUE file (recommended)' if m == 'emi' else 'Master sheet (LAN ID + Unique regi number)')
+                                format_func=lambda m: 'EMI DUE file (recommended)' if m == 'emi' else 'Master sheet (LAN ID + UMRN Number)')
                 st.caption("The monthly \"EMI DUE FOR THE MONTH OF …\" Excel as it is: sheet MAIN, LAN from column B, reference number from column R."
-                           if mode == 'emi' else 'A two-column Excel: LAN ID and Unique regi number. Handy for quick fixes, e.g. the LANs from File 3.')
+                           if mode == 'emi' else 'A two-column Excel: LAN ID and UMRN Number (or Unique regi number). Handy for quick fixes, e.g. the LANs from File 3.')
                 f = st.file_uploader('Master file', type=['xlsx', 'xlsm', 'xlsb', 'csv'] if mode == 'sheet' else ['xlsx', 'xlsm', 'xlsb'], key='mf_' + mode)
                 if f and st.button('Add to master', type='primary'):
                     st.session_state.mfile = (_save(f), f.name, mode)
@@ -129,6 +132,7 @@ def render(page, user, role, go):
                     try:
                         res = nach.master_add(path, name, user, m, st.session_state.get('mcols'))
                         st.session_state.mresult = res; st.session_state.pop('mfile'); st.session_state.pop('mcols', None)
+                        st.rerun()   # refresh the totals at the top of the page
                     except nach.NeedColumns as e:
                         st.warning(str(e))
                         sheet = st.selectbox('Sheet', list(e.sheets))
@@ -142,20 +146,20 @@ def render(page, user, role, go):
                         st.error(str(e)); st.session_state.pop('mfile', None)
                 res = st.session_state.get('mresult')
                 if res:
-                    ui.banner(f"<b>{ui.esc(res['detected'])}</b><br>{res['read']:,} rows read · {res['added']:,} new · {res['known']:,} already known · "
+                    ui.banner(f"<b>{ui.esc(res['detected'])}</b><br>{res['read']:,} rows read · {res['added']:,} stored · {res['repeated']:,} repeated (kept) · "
                               f"{len(res['conflicts'])} conflicts · {res['skipped']:,} skipped (batch {res['batch']})",
                               'good' if not (res['conflicts'] or res['skipped']) else 'warn')
                     if res['skipped']:
                         st.markdown(f"**{res['skipped']} row(s) skipped**: a LAN or a reference number is missing. Fill them in and upload those rows again.")
-                        st.dataframe(pd.DataFrame([{'Excel row': n, 'LAN ID': l or '(blank)', 'Unique regi number': u or '(blank)', 'Why skipped': why}
-                                                   for n, l, u, why in res['problems']]), hide_index=True, width='stretch')
+                        st.dataframe(pd.DataFrame([{'Excel row': n, 'LAN ID': lan or '(blank)', 'UMRN': u or '(blank)', 'Why skipped': why}
+                                                   for n, lan, u, why in res['problems']]), hide_index=True, width='stretch')
                     if res['conflicts']:
                         st.dataframe(pd.DataFrame([{'Reference number': r, 'LAN already in master': a, 'LAN in this file': b, 'What happens': 'Not used until fixed'}
                                                    for r, a, b in res['conflicts']]), hide_index=True, width='stretch')
         c1, c2 = st.columns(2)
         with c1.container(border=True):
             st.markdown('**Find a LAN or reference number**')
-            q = st.text_input('LAN ID or Unique regi number', key='lk')
+            q = st.text_input('LAN ID or UMRN', key='lk')
             if q:
                 hit = nach.lookup(q)
                 if not hit:
@@ -163,25 +167,25 @@ def render(page, user, role, go):
                 else:
                     last = {}
                     for r in rows: last[r['lan']] = r['seq']
-                    st.dataframe(pd.DataFrame([{'LAN ID': r['lan'], 'Unique regi number': r['umrn'], 'Used for matching?': 'Yes (latest row)' if last[r['lan']] == r['seq'] else 'No (older row)',
+                    st.dataframe(pd.DataFrame([{'LAN ID': r['lan'], 'UMRN': r['umrn'], 'Used for matching?': 'Yes (latest row)' if last[r['lan']] == r['seq'] else 'No (older row)',
                                                 'Batch': r['batch'], 'By': r['by_user'], 'At': r['at']} for r in hit]), hide_index=True, width='stretch')
             if rows:
                 _dl(nach.master_export(os.path.join(tempfile.mkdtemp(), 'LAN_Master.xlsx')), 'Download full master (.xlsx)', 'dlm')
             _dl(nach.master_template(os.path.join(tempfile.mkdtemp(), 'LAN_Master_Template.xlsx')), 'Empty master sheet template', 'dlt')
         with c2.container(border=True):
             st.markdown('**Rules**')
-            st.markdown('- Rows are only added, **never deleted**.\n- If a LAN appears again with a new number, its **latest row** is used.\n'
+            st.markdown('- Rows are only added, **never deleted**; a repeated row is **kept**.\n- If a LAN appears again with a new number, its **latest row** is used.\n'
                         '- One number with two different LANs is a **conflict**, never guessed.\n- Every batch records its source, who uploaded it and when.')
         if cf:
             with st.container(border=True):
                 st.markdown(f'**Conflicts to check ({len(cf)})**: these reference numbers are on more than one LAN and are not used until fixed (upload the correct pair in a master sheet).')
-                st.dataframe(pd.DataFrame([{'Reference number': u, 'LANs': ', '.join(l)} for u, l in cf]), hide_index=True, width='stretch')
+                st.dataframe(pd.DataFrame([{'Reference number': u, 'LANs': ', '.join(lans)} for u, lans in cf]), hide_index=True, width='stretch')
         b = nach.batches()
         if b:
             with st.container(border=True):
                 st.markdown('**Upload batches**')
                 st.dataframe(pd.DataFrame([{'Batch': x['id'], 'Source': x.get('source') or 'Master sheet', 'File': x['file'], 'By': x['by_user'], 'At': x['at'],
-                                            'Rows read': x.get('rows_read') or x['added'], 'New': x['added'], 'Already known': x.get('known') or 0,
+                                            'Rows read': x.get('rows_read') or x['added'], 'Stored': x['added'], 'Repeated (kept)': x.get('known') or 0,
                                             'Conflicts': x.get('conflicts') or 0, 'Skipped': x.get('skipped') or 0} for x in b]), hide_index=True, width='stretch')
 
     # ------------------------------------------------------------ upload
@@ -248,7 +252,7 @@ def render(page, user, role, go):
                            format_func=lambda g: {'all': 'All', 'nf': 'LAN not found', 'check': 'Check manually', 'dup': 'Duplicates', 'fail': 'Failed (not paid)', 'bad': 'Bad amount/date'}[g])
             view = [x for x in ng if (grp == 'all' or x['group'] == grp) and (not q or q in f"{x['ref']} {x['name']} {x['lan']}".lower())]
             if view:
-                st.dataframe(pd.DataFrame([{'Unique regi number': x['ref'], 'Transaction ID': x['txn'], 'Customer': x['name'], 'Amount': x['amount'],
+                st.dataframe(pd.DataFrame([{'UMRN': x['ref'], 'Transaction ID': x['txn'], 'Customer': x['name'], 'Amount': x['amount'],
                                             'Reason Code': x['code'], 'Status': x['status'], 'LAN ID': x['lan'], 'Reason': x['reason']} for x in view]),
                              hide_index=True, width='stretch', height=min(38 * (len(view) + 1) + 4, 420))
             else:
@@ -322,7 +326,7 @@ def render(page, user, role, go):
         sm = run['summary'] or {}
         names = [('AllCloud Collection Upload', f"{sm.get('Rows ready for AllCloud', '')} paid rows with LAN · 17 columns · voucher …NACH5287-{nach.voucher_bank()}"),
                  ('ICICI Collection with LAN ID', f"All {sm.get('Total bank rows', '')} ICICI rows, unchanged, plus LAN ID and processing notes"),
-                 ('Unmatched UMRN Report', f"{nach.unmatched_count(run['rows'])} rows without a LAN (any status) + any 'Check manually', with the reason")]
+                 ('Unmatched UMRN Report', f"{nach.unmatched_count(run['rows'])} rows without a LAN (any status), with the matching status")]
         for i, (n, d) in enumerate(names):
             with st.container(border=True):
                 c1, c2 = st.columns([3, 1])
