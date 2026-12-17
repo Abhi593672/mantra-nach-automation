@@ -96,22 +96,21 @@ def login_screen():
         st.subheader('Sign in')
         st.caption('Use the account created for you by Admin.')
         with st.form('login'):
-            u = st.text_input('Username', autocomplete='username')
+            u = st.text_input('Email ID', autocomplete='username', placeholder='name@company.com')
             p = st.text_input('Password', type='password', autocomplete='current-password')
             if st.form_submit_button('Sign in', type='primary', width='stretch'):
                 ok, info = db.login(u, p)
-                name = (u or '').strip().lower()
                 if not ok:
-                    db.audit(name or '?', '', 'Sign-in failed', info['error'])
+                    db.audit((u or '').strip().lower() or '?', '', 'Sign-in failed', info['error'])
                     st.error(info['error'])
                 elif info['must_change']:
-                    st.session_state.update(must_change=name, tmp_pw=p, pending_login=info); st.rerun()
+                    st.session_state.update(must_change=info['username'], tmp_pw=p, pending_login=info); st.rerun()
                 else:
-                    start_session(name, info)
+                    start_session(info['username'], info)
         st.caption(f'Forgot your password? Ask Admin to reset it. {db.MAX_FAILS} wrong attempts lock the account; '
                    f'you are signed out after {IDLE_MINUTES} minutes of no activity.')
         if db.one("SELECT 1 x FROM users WHERE username='admin' AND must_change=1"):
-            st.info('First start: sign in as **admin** with the temporary password from the README, then create the real users.')
+            st.info(f'First start: sign in with **{db.ADMIN_EMAIL}** and the temporary password from the README, then add the real users.')
 
 
 def start_session(user, info):
@@ -188,7 +187,7 @@ if page == 'home':
         for rid in nach.runs_with_status('APPROVED', 'DONE'):
             todo.append((f'NACH run {rid} is approved. Download File 1, upload it into AllCloud, then mark it as uploaded.', 'NACH · Output Files'))
         for rid in nach.runs_with_status('REVIEW'):
-            r = nach.get_run(rid)
+            r = db.one('SELECT comment FROM nach_runs WHERE id=?', (rid,)) or {}   # only the comment, not every row of the run
             todo.append((f'NACH run {rid} is a draft' + (f' (sent back: "{r["comment"]}")' if r.get('comment') else '') + '. Review it and send for approval.', 'NACH · Review'))
     for i, (text, target) in enumerate(todo[:6]):
         c1, c2 = st.columns([5, 1])
@@ -475,44 +474,76 @@ elif page == 'Admin':
     ui.header('Administration', 'Users, settings & log', 'Manage users, NACH settings and see every action taken in the portal.')
     t1, t2, t3, t4 = st.tabs(['Users', 'Settings', 'Activity log', 'Failed UPI runs'])
     with t1:
-        us = db.rows('SELECT username, full_name, role, active, must_change, failed, last_login, created_at FROM users ORDER BY username')
-        st.dataframe(pd.DataFrame([{'Username': u['username'], 'Full name': u.get('full_name') or '', 'Department': u['role'],
-                                    'Status': 'Disabled' if not u['active'] else 'Locked' if (u.get('failed') or 0) >= db.MAX_FAILS else 'Must change password' if u.get('must_change') else 'Active',
+        us = db.rows('SELECT username, email, full_name, role, active, must_change, failed, last_login, created_at FROM users ORDER BY full_name, username')
+
+        def login_of(u):
+            return u.get('email') or u['username']
+
+        st.dataframe(pd.DataFrame([{'Name': u.get('full_name') or '', 'Email ID': u.get('email') or '(none yet: signs in as ' + u['username'] + ')',
+                                    'Role': u['role'],
+                                    'Status': 'Disabled' if not u['active'] else 'Locked' if (u.get('failed') or 0) >= db.MAX_FAILS else 'Must set own password' if u.get('must_change') else 'Active',
                                     'Last sign-in': u.get('last_login') or 'Never'} for u in us]), hide_index=True, width='stretch')
-        if st.session_state.get('shown_pw'):
-            st.success(st.session_state.pop('shown_pw'))
+        if st.session_state.get('user_msg'):
+            st.success(st.session_state.pop('user_msg'))
+        rule = 'At least 10 characters, with a capital letter, a number and a symbol.'
         c1, c2 = st.columns(2)
         with c1.container(border=True):
-            st.markdown('**Add a user**')
+            st.markdown('**Add a member**')
             with st.form('adduser', clear_on_submit=True):
-                nu = st.text_input('Username (e.g. priya.acc)')
-                nn = st.text_input('Full name')
-                nr = st.selectbox('Department', list(db.ROLES))
-                if st.form_submit_button('Add user', type='primary'):
-                    n = (nu or '').strip().lower()
-                    import re as _re
-                    if not _re.match(r'^[a-z0-9._]{3,30}$', n):
-                        st.error('Username: 3–30 letters, numbers, dot or underscore.')
-                    elif db.one('SELECT 1 x FROM users WHERE username=?', (n,)):
-                        st.error('That username already exists.')
+                nn = st.text_input('Name')
+                ne = st.text_input('Email ID (used to sign in)')
+                p1 = st.text_input('Starting password', type='password')
+                p2 = st.text_input('Type the password again', type='password')
+                nr = st.selectbox('Role', list(db.ROLES))
+                st.caption(rule + ' Share it with the person yourself; they must choose their own password at first sign-in.')
+                if st.form_submit_button('Add member', type='primary'):
+                    e = (ne or '').strip().lower()
+                    prob = ('Enter the name.' if not (nn or '').strip()
+                            else 'Enter a valid email ID, e.g. name@mantracapital.in.' if not db.valid_email(e)
+                            else 'This email ID is already used by another member.' if db.email_taken(e)
+                            else 'The two passwords are not the same.' if p1 != p2
+                            else db.password_problem(p1))
+                    if prob:
+                        st.error(prob)
                     else:
-                        pw = db.temp_password()
-                        db.add_user(n, pw, nr, full_name=nn.strip(), must_change=1)
-                        db.audit(user, '', 'User added', f'{n} ({nr})')
-                        st.session_state.shown_pw = f'User **{n}** added. Temporary password: `{pw}` (shown once; the user must change it at first sign-in).'
+                        db.add_user(e, p1, nr, full_name=nn.strip(), must_change=1, email=e)
+                        db.audit(user, '', 'Member added', f'{nn.strip()} <{e}> ({nr})')
+                        st.session_state.user_msg = f'{nn.strip()} added as {nr}. They sign in with {e} and the starting password, then set their own.'
                         st.rerun()
         with c2.container(border=True):
-            st.markdown('**Change a user**')
-            others = [u['username'] for u in us if u['username'] != user]
-            pick = st.selectbox('User', [''] + others)
+            st.markdown('**Change a member**')
+            others = {f"{u.get('full_name') or u['username']}  ·  {login_of(u)}": u for u in us if u['username'] != user}
+            pick = st.selectbox('Member', [''] + list(others))
             if pick:
-                u = next(x for x in us if x['username'] == pick)
-                a, b = st.columns(2)
-                if a.button('Reset password / unlock', width='stretch'):
-                    pw = db.reset_password(pick); db.audit(user, '', 'Password reset', pick)
-                    st.session_state.shown_pw = f'Temporary password for **{pick}**: `{pw}` (shown once).'; st.rerun()
-                if b.button('Disable' if u['active'] else 'Enable', width='stretch'):
-                    db.set_active(pick, not u['active']); db.audit(user, '', 'User disabled' if u['active'] else 'User enabled', pick); st.rerun()
+                u = others[pick]
+                with st.form('resetpw', clear_on_submit=True):
+                    st.markdown('Set a new starting password (also unlocks a locked account)')
+                    r1 = st.text_input('New starting password', type='password')
+                    r2 = st.text_input('Type it again', type='password')
+                    st.caption(rule)
+                    if st.form_submit_button('Reset password', width='stretch'):
+                        prob = 'The two passwords are not the same.' if r1 != r2 else db.password_problem(r1)
+                        if prob:
+                            st.error(prob)
+                        else:
+                            db.reset_password(u['username'], r1); db.audit(user, '', 'Password reset', login_of(u))
+                            st.session_state.user_msg = f'New starting password set for {login_of(u)}. They must choose their own at the next sign-in.'
+                            st.rerun()
+                with st.form('setmail'):
+                    ce = st.text_input('Email ID', value=u.get('email') or '')
+                    if st.form_submit_button('Save email ID', width='stretch'):
+                        e = (ce or '').strip().lower()
+                        if not db.valid_email(e):
+                            st.error('Enter a valid email ID.')
+                        elif db.email_taken(e, except_user=u['username']):
+                            st.error('This email ID is already used by another member.')
+                        else:
+                            db.set_email(u['username'], e); db.audit(user, '', 'Email ID changed', f"{u['username']} -> {e}")
+                            st.session_state.user_msg = f'{u.get("full_name") or u["username"]} now signs in with {e}.'
+                            st.rerun()
+                if st.button('Disable member' if u['active'] else 'Enable member', width='stretch'):
+                    db.set_active(u['username'], not u['active'])
+                    db.audit(user, '', 'User disabled' if u['active'] else 'User enabled', login_of(u)); st.rerun()
     with t2:
         with st.container(border=True):
             st.markdown('**NACH voucher ending**')
@@ -537,8 +568,11 @@ elif page == 'Admin':
         logs = db.rows('SELECT at, username, session_id, action, detail FROM audit ORDER BY at DESC LIMIT 2000')
         if q:
             ql = q.lower(); logs = [l for l in logs if ql in ' '.join(str(v) for v in l.values()).lower()]
-        st.dataframe(pd.DataFrame(logs[:500]).rename(columns={'at': 'Time', 'username': 'User', 'session_id': 'Run / session', 'action': 'Action', 'detail': 'Detail'}),
-                     hide_index=True, width='stretch')
+        if not logs:
+            st.info('Nothing in the log yet. Every sign-in, upload, approval and download is added here as it happens.')
+        else:
+            st.dataframe(pd.DataFrame(logs[:500]).rename(columns={'at': 'Time', 'username': 'User', 'session_id': 'Run / session', 'action': 'Action', 'detail': 'Detail'}),
+                         hide_index=True, width='stretch')
     with t4:
         bad = db.rows("SELECT id, status, match_start, error FROM sessions WHERE status IN ('FAILED','LOCKED','MATCHING')")
         if not bad:
