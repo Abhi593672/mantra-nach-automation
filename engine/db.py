@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS upload_history(utr TEXT PRIMARY KEY, lan TEXT, amount
 CREATE TABLE IF NOT EXISTS audit(at TEXT, username TEXT, session_id TEXT, action TEXT, detail TEXT);
 CREATE TABLE IF NOT EXISTS stored_files(path TEXT PRIMARY KEY, data BLOB, at TEXT);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT, by_user TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS login_keys(key_hash TEXT PRIMARY KEY, username TEXT, created REAL, last_seen REAL, page TEXT);
 """
 DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
 PG = DATABASE_URL.startswith(('postgres://', 'postgresql://'))
@@ -300,6 +301,7 @@ def password_problem(pw, old_pw=None):
 def set_password(username, pw, must_change=0):
     salt = secrets.token_hex(8)
     execute('UPDATE users SET pw_hash=?, salt=?, must_change=?, failed=0 WHERE username=?', (_hash(pw, salt), salt, must_change, username))
+    end_user_logins(username)   # a new password signs the person out everywhere
 
 
 def temp_password():
@@ -316,6 +318,60 @@ def reset_password(username, pw=None):
 
 def set_active(username, active):
     execute('UPDATE users SET active=? WHERE username=?', (1 if active else 0, username))
+    if not active:
+        end_user_logins(username)
+
+
+# ---- "stay signed in": a random key in a browser cookie, checked against the database on every reload.
+# Only a hash of the key is stored, so the database alone cannot be used to sign in.
+def _key_hash(key):
+    return hashlib.sha256((key or '').encode()).hexdigest()
+
+
+def new_login(username, page='home', max_age=8 * 3600):
+    """Create a sign-in key for this browser; returns the key (goes into the cookie only)."""
+    key = secrets.token_urlsafe(32)
+    t = time.time()
+    with conn() as c:
+        c.execute('DELETE FROM login_keys WHERE created < ?', (t - max_age,))   # tidy up expired keys
+        c.execute('INSERT INTO login_keys(key_hash, username, created, last_seen, page) VALUES(?,?,?,?,?)',
+                  (_key_hash(key), username, t, t, page))
+    return key
+
+
+def resume_login(key, idle_seconds, max_age):
+    """The signed-in user for a cookie key, or None if the key is unknown, idle too long, too old,
+    or the account is disabled, locked or must set a new password. Refreshes the key's last activity."""
+    if not isinstance(key, str) or not key:
+        return None
+    init()
+    k = one('SELECT * FROM login_keys WHERE key_hash=?', (_key_hash(key),))
+    t = time.time()
+    if not k or t - k['last_seen'] > idle_seconds or t - k['created'] > max_age:
+        if k:
+            end_login(key)
+        return None
+    u = one('SELECT * FROM users WHERE username=?', (k['username'],))
+    if not u or not u['active'] or u.get('must_change') or (u.get('failed') or 0) >= MAX_FAILS:
+        end_login(key)
+        return None
+    execute('UPDATE login_keys SET last_seen=? WHERE key_hash=?', (t, _key_hash(key)))
+    return dict(username=u['username'], role=u['role'], name=u.get('full_name') or u['username'], page=k.get('page') or 'home')
+
+
+def touch_login(key, page):
+    """Record activity and the page the person is on (to reopen it after a reload)."""
+    if key:
+        execute('UPDATE login_keys SET last_seen=?, page=? WHERE key_hash=?', (time.time(), page, _key_hash(key)))
+
+
+def end_login(key):
+    if key:
+        execute('DELETE FROM login_keys WHERE key_hash=?', (_key_hash(key),))
+
+
+def end_user_logins(username):
+    execute('DELETE FROM login_keys WHERE username=?', (username,))
 
 def audit(user, session_id, action, detail=''):
     with conn() as c:

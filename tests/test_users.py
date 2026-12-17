@@ -69,3 +69,35 @@ def test_queries_with_a_literal_percent_sign():
     db.audit('u', 'NR-20261217-001', 'NACH run approved', '1 row')
     assert db.rows("SELECT action FROM audit WHERE session_id LIKE 'NR-%'")[0]['action'] == 'NACH run approved'
     assert db.rows('SELECT action FROM audit WHERE session_id LIKE ? OR action LIKE ?', ('NR-%', 'NACH%'))
+
+
+def test_stay_signed_in_key_reopens_last_page():
+    db.init()
+    db.add_user('ops@m.in', PW, 'Operations', email='ops@m.in', must_change=0)
+    key = db.new_login('ops@m.in')
+    db.touch_login(key, 'NACH · Review')
+    info = db.resume_login(key, 1200, 8 * 3600)
+    assert info['username'] == 'ops@m.in' and info['role'] == 'Operations' and info['page'] == 'NACH · Review'
+    assert db.resume_login('made-up-key', 1200, 8 * 3600) is None
+    assert db.one('SELECT 1 x FROM login_keys WHERE key_hash=?', (key,)) is None   # only a hash is stored
+
+
+def test_stay_signed_in_key_stops_working():
+    db.init()
+    db.add_user('chk@m.in', PW, 'Checker', email='chk@m.in', must_change=0)
+    k1 = db.new_login('chk@m.in')
+    db.end_login(k1)                                    # sign out
+    assert db.resume_login(k1, 1200, 8 * 3600) is None
+    k2 = db.new_login('chk@m.in')
+    db.execute('UPDATE login_keys SET last_seen=last_seen-1300')   # idle more than 20 minutes
+    assert db.resume_login(k2, 1200, 8 * 3600) is None
+    k3 = db.new_login('chk@m.in')
+    db.execute('UPDATE login_keys SET created=created-9*3600')     # older than 8 hours
+    assert db.resume_login(k3, 1200, 8 * 3600) is None
+    k4 = db.new_login('chk@m.in')
+    db.reset_password('chk@m.in', 'Reset@99999')        # Admin reset: signed out everywhere
+    assert db.resume_login(k4, 1200, 8 * 3600) is None
+    db.set_password('chk@m.in', 'Own@pass987', must_change=0)
+    k5 = db.new_login('chk@m.in')
+    db.set_active('chk@m.in', False)                     # disabled member
+    assert db.resume_login(k5, 1200, 8 * 3600) is None

@@ -21,6 +21,8 @@ nach.init()
 ROOT = os.path.dirname(os.path.abspath(__file__))
 LOGO = ui.LOGO
 IDLE_MINUTES = 20
+MAX_HOURS = 8                # sign in again at least once a working day, even when active
+LOGIN_COOKIE = 'mc_login'    # holds only a random sign-in key; the database decides whether it is still valid
 CAN = {
     'upload_bank': ('Accounts', 'Admin'),
     'upload_ac': ('Operations', 'Admin'),
@@ -114,27 +116,78 @@ def login_screen():
 
 
 def start_session(user, info):
-    st.session_state.update(user=user, role=info['role'], name=info.get('name', user), page='home', last_seen=time.time())
+    key = db.new_login(user, 'home', MAX_HOURS * 3600)
+    st.session_state.update(user=user, role=info['role'], name=info.get('name', user), page='home', last_seen=time.time(),
+                            login_key=key, cookie_to_set=key, key_page='home', key_touch=time.time())
     db.audit(user, '', 'Signed in')
     st.rerun()
 
 
-if 'user' in st.session_state and time.time() - st.session_state.get('last_seen', 0) > IDLE_MINUTES * 60:
-    db.audit(st.session_state.user, '', 'Signed out (idle)')
+def write_cookie(value, max_age):
+    """Set (or clear, with max_age 0) the sign-in cookie in this browser. Runs as a tiny invisible script."""
+    if not all(ch.isalnum() or ch in '-_' for ch in value):   # only our own random key ever goes in here
+        return
+    st.iframe(
+        "<script>(function(){var d=window.parent.document;"
+        "var s=window.parent.location.protocol==='https:'?'; Secure':'';"
+        f"d.cookie='{LOGIN_COOKIE}={value}; Path=/; Max-Age={int(max_age)}; SameSite=Strict'+s;}})();</script>",
+        height=1)
+
+
+def cookie_key():
+    """The sign-in key from this browser's cookie, or None (anything odd is ignored, never trusted)."""
+    try:
+        v = st.context.cookies.get(LOGIN_COOKIE)
+    except Exception:
+        return None
+    return v if isinstance(v, str) and 20 <= len(v) <= 100 and all(ch.isalnum() or ch in '-_' for ch in v) else None
+
+
+def resume_from_cookie():
+    """After a reload or in a new tab: sign back in with the browser's sign-in key and reopen the last page."""
+    if 'user' in st.session_state or st.session_state.get('signed_out'):
+        return
+    key = cookie_key()
+    info = db.resume_login(key, IDLE_MINUTES * 60, MAX_HOURS * 3600) if key else None
+    if info:
+        st.session_state.update(user=info['username'], role=info['role'], name=info['name'], page=info['page'],
+                                last_seen=time.time(), login_key=key, key_page=info['page'], key_touch=time.time())
+
+
+def sign_out(reason):
+    db.audit(st.session_state.user, '', reason)
+    db.end_login(st.session_state.get('login_key'))
     st.session_state.clear()
+    st.session_state.signed_out = True      # the old cookie is still sent until the page reloads; never reuse it
+    st.session_state.clear_cookie = True
+
+
+resume_from_cookie()
+if 'user' in st.session_state and time.time() - st.session_state.get('last_seen', 0) > IDLE_MINUTES * 60:
+    sign_out('Signed out (idle)')
     st.session_state.idle_msg = True
 if 'user' not in st.session_state:
+    if st.session_state.pop('clear_cookie', None):
+        write_cookie('', 0)
     if st.session_state.pop('idle_msg', None):
         st.warning(f'You were signed out after {IDLE_MINUTES} minutes of no activity.')
     login_screen()
     st.stop()
+st.session_state.pop('signed_out', None)
+if st.session_state.get('cookie_to_set'):
+    write_cookie(st.session_state.pop('cookie_to_set'), MAX_HOURS * 3600)
 if not st.session_state.pop('auto_refresh', False):   # an automatic refresh is not activity
     st.session_state.last_seen = time.time()
+    st.session_state.user_active = True
 user, role = st.session_state.user, st.session_state.role
 allowed = lambda k: role in CAN[k]
 if not can_view(role, st.session_state.get('page', 'home')):
     st.session_state.page = 'home'
 page = st.session_state.get('page', 'home')
+# remember activity and the open page for "stay signed in" (at most one database write a minute, or when the page changes)
+if st.session_state.pop('user_active', False) and (page != st.session_state.get('key_page') or time.time() - st.session_state.get('key_touch', 0) > 60):
+    db.touch_login(st.session_state.get('login_key'), page)
+    st.session_state.update(key_page=page, key_touch=time.time())
 
 # ------------------------------------------------------------------ live updates
 @st.fragment(run_every=15)
@@ -172,7 +225,7 @@ with st.sidebar:
                                                 format_func=lambda i: f"{i} · {STATUS_ICON.get(next(s['status'] for s in sessions if s['id'] == i), '')}")
     st.markdown(f'<div class="sidefoot">Signed in as <b>{ui.esc(user)}</b> · {ui.esc(role)}<br>Collection Portal v1.0<br>Help: itdept@mantracapital.in</div>', unsafe_allow_html=True)
     if st.button('Sign out', key='logout', width='stretch'):
-        db.audit(user, '', 'Signed out'); st.session_state.clear(); st.rerun()
+        sign_out('Signed out'); st.rerun()
 
 watch_nach_runs()
 
