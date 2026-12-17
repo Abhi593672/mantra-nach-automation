@@ -174,3 +174,68 @@ def test_reason_code_and_status_disagree_is_never_uploaded(tmp_path):
     assert not r['ok_for_file1'] and r['lan'] == 'MCL10001'
     nach.generate(rid, {}, 'ops')
     assert load_workbook(nach.get_run(rid)['files'][2]).active.max_row == 1  # has a LAN, so not in File 3
+
+
+def _users(*pairs):
+    from engine import db
+
+    for name, role in pairs:
+        db.add_user(name, 'Xx-12345678!', role, full_name=name, must_change=0)
+
+
+def test_only_the_maker_marks_the_run_as_uploaded(run):
+    _users(('ops', 'Operations'), ('ops2', 'Operations'), ('chk', 'Checker'))
+    nach.generate(run, {}, 'ops')
+    nach.approve(run, 'chk')
+    nach.file1_downloaded(run, 'ops2')            # anyone may download File 1 ...
+    for other in ('ops2', 'chk', 'admin'):        # ... but nobody else may mark it, not even Admin
+        with pytest.raises(NachError, match='Only ops, who made this run'):
+            nach.mark_uploaded(run, other)
+    nach.mark_uploaded(run, 'ops')
+    r = nach.get_run(run)
+    assert (r['status'], r['uploaded_by']) == ('UPLOADED', 'ops')
+
+
+def test_admin_hands_a_run_over_and_only_the_new_owner_can_finish(run):
+    from engine import db
+
+    _users(('ops', 'Operations'), ('ops2', 'Operations'), ('chk', 'Checker'))
+    nach.generate(run, {}, 'ops')
+    nach.approve(run, 'chk')
+    with pytest.raises(NachError, match='reason'):
+        nach.hand_over(run, 'ops2', 'admin', '')
+    with pytest.raises(NachError, match='active Operations user'):
+        nach.hand_over(run, 'chk', 'admin', 'on leave')
+    nach.hand_over(run, 'ops2', 'admin', 'on leave')
+    nach.file1_downloaded(run, 'ops2')
+    with pytest.raises(NachError, match='Only ops2'):
+        nach.mark_uploaded(run, 'ops')
+    nach.mark_uploaded(run, 'ops2')
+    log = [x['action'] for x in nach.timeline(run)]
+    assert log == ['NACH file uploaded and checked', 'NACH run sent for approval', 'NACH run approved',
+                   'NACH run handed over', 'File 1 downloaded', 'Marked as uploaded to AllCloud']
+    h = db.one("SELECT detail FROM audit WHERE action='NACH run handed over'")
+    assert h['detail'] == 'from ops to ops2: on leave'
+
+
+def test_a_draft_can_be_discarded_by_its_maker_or_admin_only(run):
+    _users(('ops', 'Operations'), ('ops2', 'Operations'))
+    with pytest.raises(NachError, match='Only ops'):
+        nach.discard(run, 'ops2', False, 'wrong file')
+    with pytest.raises(NachError, match='why'):
+        nach.discard(run, 'ops', False, ' ')
+    nach.discard(run, 'admin', True, 'uploaded twice')
+    r = nach.get_run(run)
+    assert (r['status'], r['closed_by']) == ('DISCARDED', 'admin')
+    assert run not in nach.runs_with_status('REVIEW')
+    with pytest.raises(NachError, match='Only a draft'):
+        nach.discard(run, 'ops', False, 'again')
+
+
+def test_every_file_download_is_logged(run):
+    nach.generate(run, {}, 'ops')
+    nach.file_downloaded(run, 'chk', 'File 2 · ICICI with LAN')
+    nach.file_downloaded(run, 'chk', 'File 3 · Unmatched UMRN')
+    acts = [(x['username'], x['action'], x['detail']) for x in nach.timeline(run)][-2:]
+    assert acts == [('chk', 'NACH file downloaded', 'File 2 · ICICI with LAN'),
+                    ('chk', 'NACH file downloaded', 'File 3 · Unmatched UMRN')]
