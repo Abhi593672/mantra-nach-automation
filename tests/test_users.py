@@ -62,3 +62,10 @@ def test_writes_in_one_block_are_all_or_nothing():
     with db.conn() as c:
         c.execute('INSERT INTO settings VALUES(?,?,?,?)', ('k2', 'v', 'u', db.now()))
     assert db.get_setting('k2') == 'v'
+
+
+def test_queries_with_a_literal_percent_sign():
+    db.init()
+    db.audit('u', 'NR-20261217-001', 'NACH run approved', '1 row')
+    assert db.rows("SELECT action FROM audit WHERE session_id LIKE 'NR-%'")[0]['action'] == 'NACH run approved'
+    assert db.rows('SELECT action FROM audit WHERE session_id LIKE ? OR action LIKE ?', ('NR-%', 'NACH%'))
