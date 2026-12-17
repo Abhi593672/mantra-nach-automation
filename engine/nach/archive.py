@@ -21,7 +21,8 @@ from .outputs import file1_allcloud
 from .rules import STATUS_TEXT, RunStatus
 from .store import init
 
-COLS = 'id, product, at, maker, by_user, checker, bank_file, stored, summary, status, files, approved_at, uploaded_by, uploaded_at'
+COLS = ('id, product, at, maker, by_user, checker, bank_file, stored, summary, status, files, approved_at, uploaded_by, uploaded_at, '
+        'done_at, comment, f1_dl, owner, closed_by, closed_at')
 
 
 def find_runs(date_from: date | None = None, date_to: date | None = None, product: str = 'All',

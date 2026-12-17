@@ -38,6 +38,9 @@ def init() -> None:
             ('uploaded_by', 'TEXT'),
             ('uploaded_at', 'TEXT'),
             ('f1_dl', 'INTEGER DEFAULT 0'),
+            ('owner', 'TEXT'),          # who must mark it as uploaded (the maker, or whom Admin handed it to)
+            ('closed_by', 'TEXT'),      # who discarded a draft
+            ('closed_at', 'TEXT'),
         ],
     )
     db.add_columns('nach_batches', [('source', 'TEXT'), ('rows_read', 'INTEGER'), ('known', 'INTEGER'), ('conflicts', 'INTEGER')])

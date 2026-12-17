@@ -112,6 +112,7 @@ class RunStatus:
     APPROVED = 'APPROVED'  # File 1 released
     DONE = 'DONE'  # older name of APPROVED (kept for old runs)
     UPLOADED = 'UPLOADED'  # marked as uploaded to AllCloud
+    DISCARDED = 'DISCARDED'  # a draft thrown away by its maker or Admin (kept for the record)
 
     APPROVED_STATES = (APPROVED, DONE, UPLOADED)
 
@@ -122,6 +123,7 @@ STATUS_TEXT = {
     RunStatus.APPROVED: 'Approved',
     RunStatus.DONE: 'Approved',
     RunStatus.UPLOADED: 'Uploaded to AllCloud',
+    RunStatus.DISCARDED: 'Discarded',
 }
 
 
