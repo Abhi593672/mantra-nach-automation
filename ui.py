@@ -2,54 +2,57 @@
 import base64, html, os
 import streamlit as st
 
-TEAL, TEAL_DARK, PINK = '#005E64', '#00474C', '#E10052'
-TAGS = {'good': ('#E6F4EA', '#1E6B34'), 'warn': ('#FFF4DB', '#7A4E00'), 'bad': ('#FDECEF', '#A3123F'),
-        'info': ('#E4F1F1', '#00474C'), 'none': ('#EEF1F1', '#4A5E60')}
+# Mantra Capital brand colours (Brand Guidelines, April 2024)
+MONSOON, RASPBERRY, DARK_GREEN, WATER, WARM_GREY, TEXT = '#006668', '#ED145B', '#2B5B53', '#E7F0EB', '#E5E7DF', '#333333'
+TEAL = MONSOON   # older name, kept for other screens
+PINK = RASPBERRY
+# Status colours. Good / info / neutral use brand colours. Warnings keep one amber, a deliberate functional
+# exception so alerts stand out; problems use Raspberry text. Every status also has words, never colour alone.
+TAGS = {'good': (WATER, DARK_GREEN), 'warn': ('#FFF4DB', '#6B4500'), 'bad': ('#FFFFFF', RASPBERRY),
+        'info': (WATER, MONSOON), 'none': (WARM_GREY, TEXT)}
 ROOT = os.path.dirname(os.path.abspath(__file__))
-LOGO = os.path.join(ROOT, 'engine', 'logo.png')
+LOGO = os.path.join(ROOT, 'engine', 'logo.png')   # kept for older code; the portal shows the white logo below
 
 CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-html, body, [class*="css"], .stApp {font-family: Inter, system-ui, sans-serif;}
-.stApp {background:#F3F6F6;}
+.stApp {background:#E7F0EB; color:#333333;}
 #MainMenu, footer, header[data-testid="stHeader"] {visibility:hidden; height:0;}
 .block-container {padding-top:1.4rem; max-width:1240px;}
-section[data-testid="stSidebar"] {background:#00474C;}
-section[data-testid="stSidebar"] * {color:#D7ECEC;}
-section[data-testid="stSidebar"] .navhead {font-size:11px; font-weight:600; letter-spacing:.8px; text-transform:uppercase; color:#8FC2C4 !important; margin:16px 6px 4px;}
-section[data-testid="stSidebar"] .stButton>button {width:100%; justify-content:flex-start; text-align:left; background:transparent; border:0; color:#D7ECEC; font-size:13px; padding:6px 10px; min-height:38px;}
+section[data-testid="stSidebar"] {background:#006668;}
+section[data-testid="stSidebar"] * {color:#FFFFFF;}
+section[data-testid="stSidebar"] .navhead {font-size:12px; font-weight:600; color:#FFFFFF !important; opacity:.85; margin:16px 6px 4px;}
+section[data-testid="stSidebar"] .stButton>button {width:100%; justify-content:flex-start; text-align:left; background:transparent; border:0; color:#FFFFFF; font-size:14px; font-weight:400; padding:6px 10px; min-height:38px;}
 section[data-testid="stSidebar"] .stButton>button div, section[data-testid="stSidebar"] .stButton>button p {justify-content:flex-start; text-align:left; width:100%;}
 section[data-testid="stSidebar"] .stButton {margin-bottom:-12px;}
 section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {padding-top:0.5rem;}
-section[data-testid="stSidebar"] .stButton>button:hover {background:rgba(255,255,255,.08); color:#FFFFFF;}
-section[data-testid="stSidebar"] .stButton>button[kind="primary"] {background:#FFFFFF; color:#00474C; font-weight:600;}
-section[data-testid="stSidebar"] .stButton>button[kind="primary"] p {color:#00474C;}
-section[data-testid="stSidebar"] .sidefoot {font-size:11px; line-height:1.6; color:#8FC2C4 !important; margin-top:18px;}
-.stButton>button[kind="primary"], .stDownloadButton>button[kind="primary"], .stFormSubmitButton>button {background:#005E64; border-color:#005E64; color:#FFFFFF;}
-.stButton>button[kind="primary"]:hover, .stDownloadButton>button[kind="primary"]:hover {background:#00474C; border-color:#00474C;}
+section[data-testid="stSidebar"] .stButton>button:hover {background:rgba(255,255,255,.12); color:#FFFFFF;}
+section[data-testid="stSidebar"] .stButton>button[kind="primary"] {background:#FFFFFF; color:#006668; font-weight:600;}
+section[data-testid="stSidebar"] .stButton>button[kind="primary"] p {color:#006668;}
+section[data-testid="stSidebar"] .sidefoot {font-size:12px; line-height:1.6; color:#FFFFFF !important; margin-top:18px;}
+.stButton>button[kind="primary"], .stDownloadButton>button[kind="primary"], .stFormSubmitButton>button {background:#006668; border-color:#006668; color:#FFFFFF;}
+.stButton>button[kind="primary"]:hover, .stDownloadButton>button[kind="primary"]:hover, .stFormSubmitButton>button:hover {background:#2B5B53; border-color:#2B5B53; color:#FFFFFF;}
 .stButton>button, .stDownloadButton>button {border-radius:8px; min-height:42px; font-weight:600;}
 div[data-testid="stVerticalBlockBorderWrapper"] {background:#FFFFFF; border-radius:12px;}
-.mc-kicker {font-size:12px; font-weight:600; letter-spacing:.6px; text-transform:uppercase; color:#E10052;}
-.mc-title {font-size:26px; font-weight:700; letter-spacing:-.4px; margin:4px 0 4px; color:#13282A;}
-.mc-sub {color:#5A6E70; font-size:14px; line-height:1.55; margin-bottom:6px; max-width:780px;}
+.mc-kicker {font-size:13px; font-weight:600; color:#ED145B;}
+.mc-title {font-size:26px; font-weight:600; margin:4px 0 4px; color:#006668;}
+.mc-sub {color:#333333; font-size:14px; font-weight:400; line-height:1.55; margin-bottom:6px; max-width:780px;}
 .mc-cards {display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin:6px 0 14px;}
-.mc-card {background:#FFFFFF; border:1px solid #DCE5E5; border-radius:12px; padding:14px 16px;}
-.mc-card .l {font-size:12px; color:#5A6E70;} .mc-card .v {font-size:22px; font-weight:700; margin-top:6px;} .mc-card .s {font-size:12px; color:#5A6E70; margin-top:3px;}
+.mc-card {background:#FFFFFF; border:1px solid #E5E7DF; border-radius:12px; padding:14px 16px;}
+.mc-card .l {font-size:12px; color:#333333;} .mc-card .v {font-size:22px; font-weight:600; margin-top:6px;} .mc-card .s {font-size:12px; color:#333333; margin-top:3px;}
 .mc-pill {display:inline-block; font-size:12px; font-weight:600; border-radius:20px; padding:4px 10px;}
 .mc-banner {border-radius:10px; padding:12px 16px; font-size:14px; line-height:1.5; margin:4px 0 12px;}
-.mc-steps {display:flex; flex-wrap:wrap; gap:10px; align-items:center; background:#FFFFFF; border:1px solid #DCE5E5; border-radius:12px; padding:12px 16px; margin:4px 0 14px;}
+.mc-steps {display:flex; flex-wrap:wrap; gap:10px; align-items:center; background:#FFFFFF; border:1px solid #E5E7DF; border-radius:12px; padding:12px 16px; margin:4px 0 14px;}
 .mc-steps .st {display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:600;}
-.mc-steps .dot {width:20px; height:20px; border-radius:10px; color:#FFFFFF; display:inline-flex; align-items:center; justify-content:center; font-size:11px;}
+.mc-steps .dot {width:20px; height:20px; border-radius:10px; display:inline-flex; align-items:center; justify-content:center; font-size:11px;}
 .mc-flow {display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px;}
-.mc-flow div {background:#F1F5F5; border-radius:10px; padding:12px 14px; font-size:13px; line-height:1.5;}
-.mc-flow b {color:#005E64;}
-.mc-login-left {background:#005E64; color:#FFFFFF; border-radius:16px; padding:40px 36px; min-height:520px;}
-.mc-login-left h1 {color:#FFFFFF; font-size:34px; line-height:1.2; margin:26px 0 10px;}
-.mc-login-left p {color:#CDE5E6; font-size:15px; line-height:1.6;}
-.mc-login-left .n {display:flex; gap:12px; align-items:flex-start; margin:12px 0; color:#E4F1F1; font-size:14px;}
-.mc-login-left .n span {width:26px; height:26px; border-radius:13px; background:#E10052; display:inline-flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; flex:none; color:#FFFFFF;}
-.mc-logo {background:#FFFFFF; border-radius:10px; padding:12px 16px; display:inline-block;}
+.mc-flow div {background:#E7F0EB; border-radius:10px; padding:12px 14px; font-size:13px; line-height:1.5; color:#333333;}
+.mc-flow b {color:#006668;}
+.mc-login-left {background:#006668; color:#FFFFFF; border-radius:16px; padding:40px 36px; min-height:520px;}
+.mc-login-left h1 {color:#FFFFFF; font-size:34px; font-weight:600; line-height:1.2; margin:30px 0 10px;}
+.mc-login-left p {color:#FFFFFF; font-size:15px; line-height:1.6;}
+.mc-login-left .n {display:flex; gap:12px; align-items:flex-start; margin:12px 0; color:#FFFFFF; font-size:14px;}
+.mc-login-left .n span {width:26px; height:26px; border-radius:13px; background:#ED145B; display:inline-flex; align-items:center; justify-content:center; font-size:12px; font-weight:600; flex:none; color:#FFFFFF;}
+.mc-logo {display:inline-block; padding:6px 0;}
 </style>
 """
 
@@ -58,14 +61,16 @@ def setup():
     st.markdown(CSS, unsafe_allow_html=True)
 
 
+
+
+
 def logo_html(height=36):
-    if os.path.exists(LOGO):
-        b64 = base64.b64encode(open(LOGO, 'rb').read()).decode()
-    else:
-        try:
-            from engine.logo_data import LOGO_PNG_B64 as b64
-        except ImportError:
-            return '<b style="color:#005E64;font-size:20px">Mantra Capital</b>'
+    """The white Mantra Capital logo. The brand guidelines allow it only on Mantra Monsoon (#006668), black or a photo,
+    with no box behind it; the sidebar and the sign-in panel are Mantra Monsoon."""
+    try:
+        from engine.logo_data import LOGO_WHITE_PNG_B64 as b64
+    except ImportError:
+        return f'<b style="color:#FFFFFF;font-size:{int(height * 0.6)}px">Mantra Capital</b>'
     return f'<img src="data:image/png;base64,{b64}" alt="Mantra Capital" style="height:{height}px;display:block">'
 
 
@@ -83,8 +88,8 @@ def cards(items):
     out = []
     for it in items:
         label, value, sub, kind = (list(it) + ['', ''])[:4]
-        color = {'warn': '#7A4E00', 'bad': '#A3123F'}.get(kind, TEAL)
-        bg = '#F0F8F8' if kind == 'hi' else '#FFFFFF'
+        color = {'warn': '#6B4500', 'bad': RASPBERRY}.get(kind, MONSOON)
+        bg = WATER if kind == 'hi' else '#FFFFFF'
         out.append(f'<div class="mc-card" style="background:{bg}"><div class="l">{esc(label)}</div><div class="v" style="color:{color}">{esc(value)}</div>'
                    + (f'<div class="s">{esc(sub)}</div>' if sub else '') + '</div>')
     st.markdown('<div class="mc-cards">' + ''.join(out) + '</div>', unsafe_allow_html=True)
@@ -104,6 +109,7 @@ def progress_line(title, labels, reached):
     parts = []
     for i, l in enumerate(labels):
         done = i < reached
-        parts.append(f'<span class="st" style="color:{"#1E6B34" if done else "#5A6E70"}"><span class="dot" style="background:{"#1E6B34" if done else "#A9B8B9"}">'
-                     f'{"✓" if done else i + 1}</span>{esc(l)}</span>' + ('<span style="color:#C9D6D6">→</span>' if i < len(labels) - 1 else ''))
+        parts.append(f'<span class="st" style="color:{MONSOON if done else TEXT}"><span class="dot" style="background:{MONSOON if done else WARM_GREY};'
+                     f'color:{"#FFFFFF" if done else TEXT}">{"✓" if done else i + 1}</span>{esc(l)}</span>'
+                     + (f'<span style="color:{TEXT}">→</span>' if i < len(labels) - 1 else ''))
     st.markdown(f'<div class="mc-steps"><b style="font-size:13px;margin-right:6px">{esc(title)}</b>' + ''.join(parts) + '</div>', unsafe_allow_html=True)

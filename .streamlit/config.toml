@@ -1,9 +1,16 @@
 [theme]
-primaryColor = "#005E64"
+primaryColor = "#006668"
 backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#EEF5F3"
-textColor = "#0E3A3E"
-font = "sans serif"
+secondaryBackgroundColor = "#E7F0EB"
+textColor = "#333333"
+font = "Roboto Flex:https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz%2Cwght@8..144%2C300..700&display=swap"
+headingFontWeights = 600
+# Mantra Capital brand colours for Streamlit's own messages (Brand Guidelines, April 2024)
+blueColor = "#006668"
+blueBackgroundColor = "#FFFFFF"
+greenColor = "#2B5B53"
+greenBackgroundColor = "#FFFFFF"
+redColor = "#ED145B"
 
 [server]
 maxUploadSize = 1000
