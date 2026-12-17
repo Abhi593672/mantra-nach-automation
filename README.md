@@ -2,9 +2,12 @@
 
 ## First start (live version)
 1. Start the app (see "Install and run" or "Deploy").
-2. Sign in as **admin** with the temporary password **`Admin@12345`**. You must set your own strong password straight away.
-3. *Users, settings & log* → add each person with their department: **Accounts**, **Operations**, **Checker** or **Admin**.
-   A temporary password is shown once; each user sets their own at first sign-in.
+2. Sign in with the email ID **abhinav@sigmoidfrogs.com** (the main admin account) and the temporary password **`Admin@12345`**.
+   You must set your own strong password straight away.
+3. *Users, settings & log* → **Add a member**: name, email ID, a starting password and the role
+   (**Accounts**, **Operations**, **Checker** or **Admin**). Share the starting password with the person yourself;
+   they sign in with their email ID and must choose their own password at first sign-in.
+   Older accounts made with a username keep working; give them an email ID under **Change a member**.
 4. Security built in: 5 wrong passwords lock an account (Admin resets it), 20 minutes idle signs out, every action is in the activity log.
 
 **NACH flow:** LAN master (EMI DUE file or master sheet) → ICICI file upload (checked at once) → Review (duplicates) → **Send for approval** →
@@ -69,7 +72,7 @@ engine/nach/
 tests/         one test per rule of the process document (made-up data only)
 ```
 
-* `pytest` runs all tests; `ruff check engine/nach tests nach_pages.py` checks code style.
+* `pytest` runs all tests (on a throw-away SQLite file; set `TEST_DATABASE_URL` to an **empty** PostgreSQL test database to run them on PostgreSQL too); `ruff check engine/nach tests nach_pages.py` checks code style.
   Both run automatically on GitHub for every push (`.github/workflows/tests.yml`).
 * Real files are checked **only on a PC**, never on GitHub or the test site:
   `python tools/check_nach_real_files.py MASTER.xlsx "NACH-SBL COLLECTION.xlsx" "NACH-SGL COLLECTION.xlsx"`
@@ -119,7 +122,7 @@ Start Matching · Results · Reports · Session History · Admin (users, failed-
 
 Open **http://localhost:8501** (or http://SERVER-IP:8501 from other PCs on the office network).
 
-**Users:** a new database has one user, **admin** / **Admin@12345**, which must be changed at first sign-in. Admin then creates the real users.
+**Users:** a new database has one user, the main admin (**abhinav@sigmoidfrogs.com** / **Admin@12345**), whose password must be changed at first sign-in. Admin then adds the real members, who sign in with their email IDs.
 
 All data is kept in the `data/` folder (SQLite database + every session's inputs, screenshots and output files), or in PostgreSQL when `DATABASE_URL` is set (see Deploy). Back it up.
 
