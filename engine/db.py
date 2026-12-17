@@ -6,7 +6,14 @@ One setting decides where data lives:
 Moving later = change DATABASE_URL only. Files the app creates are also copied into the
 database (table stored_files) so they survive restarts of a cloud host.
 """
-import sqlite3, os, re, json, hashlib, secrets, threading, time
+import hashlib
+import json
+import os
+import re
+import secrets
+import sqlite3
+import threading
+import time
 from datetime import datetime
 
 BASE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
@@ -180,9 +187,14 @@ _ready = False
 
 
 ROLES = ('Accounts', 'Operations', 'Checker', 'Admin')
-FIRST_ADMIN = ('admin', 'Admin@12345')   # created once on an empty database; must be changed at first sign-in
-ADMIN_EMAIL = 'abhinav@sigmoidfrogs.com'   # email ID the main admin account signs in with
+FIRST_ADMIN_USER = 'admin'   # internal name of the first account; people sign in with its email ID
 MAX_FAILS = 5
+
+
+def first_admin():
+    """(email, starting password) of the first Admin, from the hosting secrets / environment, never from the code.
+    Used once, when the database has no users; the password must be changed at the first sign-in."""
+    return (os.environ.get('FIRST_ADMIN_EMAIL', '').strip().lower(), os.environ.get('FIRST_ADMIN_PASSWORD', ''))
 
 
 def add_columns(table, cols):
@@ -208,13 +220,16 @@ def init(default_users=True):
         c.executescript(SCHEMA)
     add_columns('users', [('full_name', 'TEXT'), ('must_change', 'INTEGER DEFAULT 0'), ('failed', 'INTEGER DEFAULT 0'), ('last_login', 'TEXT'),
                           ('email', 'TEXT')])
+    email, pw = first_admin()
     with conn() as c:
-        if default_users and not c.execute('SELECT 1 FROM users').fetchone():
-            add_user(FIRST_ADMIN[0], FIRST_ADMIN[1], 'Admin', c, full_name='Administrator', must_change=1, email=ADMIN_EMAIL)
-    # the main admin account signs in with its email ID (only if nobody else uses that email)
-    if not one('SELECT 1 x FROM users WHERE lower(email)=? AND username<>?', (ADMIN_EMAIL, FIRST_ADMIN[0])):
-        execute("UPDATE users SET email=? WHERE username=? AND (email IS NULL OR email='')", (ADMIN_EMAIL, FIRST_ADMIN[0]))
+        if default_users and email and pw and not c.execute('SELECT 1 FROM users').fetchone():
+            add_user(FIRST_ADMIN_USER, pw, 'Admin', c, full_name='Administrator', must_change=1, email=email)
     _ready = True
+
+
+def has_users():
+    return bool(one('SELECT 1 x FROM users'))
+
 
 def _hash(pw, salt):
     return hashlib.pbkdf2_hmac('sha256', pw.encode(), salt.encode(), 120000).hex()

@@ -1,18 +1,28 @@
 """Mantra Capital - Collection Portal (ICICI NACH upload + UPI reconciliation)
 Run:  streamlit run app.py
 """
-import json, os, tempfile, time
+import json
+import os
+import tempfile
+import time
 from datetime import date, datetime, timedelta
+
 import pandas as pd
 import streamlit as st
-# Settings: Streamlit Cloud "Secrets" (DATABASE_URL = "postgresql://...") or environment variables.
-try:
-    if 'DATABASE_URL' in st.secrets and not os.environ.get('DATABASE_URL'):
-        os.environ['DATABASE_URL'] = st.secrets['DATABASE_URL']
-except Exception:
-    pass  # no secrets file: local SQLite
-from engine import db, service, whatsapp, nach
-import ui
+
+# Settings come from the hosting's secrets (Streamlit Cloud "Secrets") or environment variables, never from the code:
+#   DATABASE_URL          postgresql://...   (none: a local SQLite file)
+#   FIRST_ADMIN_EMAIL     the first Admin's email ID      } used once, on an empty database;
+#   FIRST_ADMIN_PASSWORD  their starting password         } it must be changed at the first sign-in
+for _key in ('DATABASE_URL', 'FIRST_ADMIN_EMAIL', 'FIRST_ADMIN_PASSWORD'):
+    try:
+        if _key in st.secrets and not os.environ.get(_key):
+            os.environ[_key] = str(st.secrets[_key])
+    except Exception:
+        pass  # no secrets file
+# engine reads DATABASE_URL when imported, so it comes after the secrets above
+import ui  # noqa: E402
+from engine import db, nach, service, whatsapp  # noqa: E402
 
 st.set_page_config(page_title='Mantra Capital – Collection Portal', page_icon='💠', layout='wide')
 ui.setup()
@@ -114,14 +124,17 @@ def login_screen():
                     start_session(info['username'], info)
         st.caption(f'Forgot your password? Ask Admin to reset it. {db.MAX_FAILS} wrong attempts lock the account; '
                    f'you are signed out after {IDLE_MINUTES} minutes of no activity.')
-        if first_start():
-            st.info(f'First start: sign in with **{db.ADMIN_EMAIL}** and the temporary password from the README, then add the real users.')
+        if not db.has_users():
+            st.warning('No Admin account yet. IT must set FIRST_ADMIN_EMAIL and FIRST_ADMIN_PASSWORD in the hosting secrets '
+                       '(see the README), then reload this page.')
+        elif first_start():
+            st.info('First start: sign in with the Admin email ID and the starting password your IT team set, then add the real users.')
 
 
 @st.cache_data(ttl=300, show_spinner=False)
 def first_start():
     """True until Admin has set their own password (asked at most every 5 minutes, not on every screen draw)."""
-    return bool(db.one("SELECT 1 x FROM users WHERE username='admin' AND must_change=1"))
+    return bool(db.one("SELECT 1 x FROM users WHERE role='Admin' AND must_change=1 AND last_login IS NULL"))
 
 
 def start_session(user, info):
@@ -238,7 +251,12 @@ if not st.session_state.pop('auto_refresh', False):   # an automatic refresh is 
     st.session_state.last_seen = time.time()
     st.session_state.user_active = True
 user, role = st.session_state.user, st.session_state.role
-allowed = lambda k: role in CAN[k]
+
+
+def allowed(k):
+    return role in CAN[k]
+
+
 if not can_view(role, st.session_state.get('page', 'home')):
     st.session_state.page = 'home'
 page = OLD_PAGES.get(st.session_state.get('page', 'home'), st.session_state.get('page', 'home'))
@@ -282,7 +300,9 @@ with st.sidebar:
             st.markdown('<div class="navhead">UPI session</div>', unsafe_allow_html=True)
             st.session_state.sid = st.selectbox('UPI session', ids, index=ids.index(cur), label_visibility='collapsed',
                                                 format_func=lambda i: f"{i} · {STATUS_ICON.get(next(s['status'] for s in sessions if s['id'] == i), '')}")
-    st.markdown(f'<div class="sidefoot">Signed in as <b>{ui.esc(user)}</b> · {ui.esc(role)}<br>Collection Portal v1.0<br>Help: itdept@mantracapital.in</div>', unsafe_allow_html=True)
+    helpdesk = db.get_setting('help_contact', '')
+    st.markdown(f'<div class="sidefoot">Signed in as <b>{ui.esc(st.session_state.get("name") or user)}</b> · {ui.esc(role)}<br>Collection Portal v1.0'
+                + (f'<br>Help: {ui.esc(helpdesk)}' if helpdesk else '') + '</div>', unsafe_allow_html=True)
     if st.button('Sign out', key='logout', width='stretch'):
         sign_out('Signed out'); st.rerun()
 
@@ -333,8 +353,8 @@ if page == 'home':
     st.stop()
 
 if page.startswith('NACH'):
-    import nach_pages
-    nach_pages.render(page, user, role, go)
+    from screens import nach as nach_screens
+    nach_screens.render(page, user, role, go)
     st.stop()
 
 sid = st.session_state.get('sid')
@@ -427,7 +447,7 @@ elif page == 'WhatsApp Download':
         m = st.columns(7)
         for col, (k, lbl) in zip(m, [('messages', 'Messages checked'), ('images', 'Images downloaded'), ('download_errors', 'Download errors'),
                                      ('duplicates', 'Duplicates'), ('ocr_complete', 'OCR complete'), ('unreadable', 'Unreadable / incomplete'),
-                                     ('missing_lan', 'Missing / unclear LAN')]):
+                                     ('missing_lan', 'Missing / unclear LAN')], strict=True):
             col.metric(lbl, w.get(k, 0))
     if S['status'] != 'OPEN':
         st.info('Session is locked. WhatsApp records can no longer change.')
@@ -448,7 +468,8 @@ elif page == 'WhatsApp Download':
         st.warning('The RPA connection will be enabled after the WhatsApp access test (PRD rule 16.9). Use the export ZIP until then.')
     if st.button('⬇️ Download WhatsApp Payments', type='primary', disabled=(start > end) or (src.startswith('WhatsApp export') and not zf)):
         try:
-            source = whatsapp.ExportZipSource(save_upload(zf)) if zf else whatsapp.WhatsAppWebRPASource('Mantra Collections', 'profile')
+            source = (whatsapp.ExportZipSource(save_upload(zf)) if zf
+                      else whatsapp.WhatsAppWebRPASource(db.get_setting('wa_group', ''), 'profile'))
             bar = st.progress(0.0, 'Starting')
             s = service.download_whatsapp(sid, source, start, end, user, progress=lambda p, t: bar.progress(p, t))
             st.success(f"Done: {s['images']} images, {s['download_errors']} download errors, {s['duplicates']} duplicates.")
@@ -681,6 +702,15 @@ elif page == 'Admin':
             if new_ap != ap:
                 db.set_setting('nach_approval', 'on' if new_ap else 'off', user); st.rerun()
             st.markdown(f'Sign-in: lock after **{db.MAX_FAILS}** wrong attempts · sign out after **{IDLE_MINUTES}** minutes idle')
+            st.markdown('**Contacts and names**')
+            with st.form('names'):
+                hc = st.text_input('Help contact shown in the menu (email or phone)', value=db.get_setting('help_contact', ''))
+                wg = st.text_input('WhatsApp collection group name (UPI)', value=db.get_setting('wa_group', ''))
+                if st.form_submit_button('Save'):
+                    for k, v in (('help_contact', hc.strip()), ('wa_group', wg.strip())):
+                        if v != db.get_setting(k, ''):
+                            db.set_setting(k, v, user)
+                    st.rerun()
             st.markdown('Database: **' + ('PostgreSQL' if db.PG else 'Local file (SQLite)') + '**')
             if st.button('Check database speed'):
                 t0 = time.time()
@@ -689,13 +719,13 @@ elif page == 'Admin':
                 ms = (time.time() - t0) / 3 * 1000
                 st.info(f'One trip to the database takes about **{ms:.0f} ms**. A screen needs 3 to 6 trips. '
                         + ('That is slow: the database is far from where the portal runs.' if ms > 150 else 'That is fine.'))
-        with st.expander('UPI configuration (config.json)'):
-            st.code(open(os.path.join(ROOT, 'config.json')).read(), language='json')
+        with st.expander('UPI configuration (config.json)'), open(os.path.join(ROOT, 'config.json')) as fh:
+            st.code(fh.read(), language='json')
     with t3:
         q = st.text_input('Search the log (user, action or detail)')
         logs = db.rows('SELECT at, username, session_id, action, detail FROM audit ORDER BY at DESC LIMIT 2000')
         if q:
-            ql = q.lower(); logs = [l for l in logs if ql in ' '.join(str(v) for v in l.values()).lower()]
+            ql = q.lower(); logs = [x for x in logs if ql in ' '.join(str(v) for v in x.values()).lower()]
         if not logs:
             st.info('Nothing in the log yet. Every sign-in, upload, approval and download is added here as it happens.')
         else:
