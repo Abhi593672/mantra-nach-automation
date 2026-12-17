@@ -123,31 +123,80 @@ def start_session(user, info):
     st.rerun()
 
 
+_KEEP_JS = """
+export default function(component) {
+    const { data, setStateValue } = component;
+    const NAME = 'mc_login';
+    const d = data || {};
+    try {
+        if (d.set) {
+            localStorage.setItem(NAME, JSON.stringify({k: d.set, exp: Date.now() + d.max_age * 1000}));
+            const s = location.protocol === 'https:' ? '; Secure' : '';
+            document.cookie = NAME + '=' + d.set + '; Path=/; Max-Age=' + d.max_age + '; SameSite=Strict' + s;
+        }
+        if (d.clear) {
+            localStorage.removeItem(NAME);
+            document.cookie = NAME + '=; Path=/; Max-Age=0; SameSite=Strict';
+        }
+        let key = '';
+        const raw = localStorage.getItem(NAME);
+        if (raw) {
+            const v = JSON.parse(raw);
+            if (v && v.k && v.exp > Date.now()) { key = v.k; } else { localStorage.removeItem(NAME); }
+        }
+        if (d.read && window.__mcSent !== key) { window.__mcSent = key; setStateValue('key', key); }
+    } catch (e) {
+        if (d.read && window.__mcSent !== '') { window.__mcSent = ''; setStateValue('key', ''); }
+    }
+}
+"""
+_keeper = None
+
+
+def login_keeper(**data):
+    """A tiny script in the page that keeps this browser's sign-in key (browser storage + cookie) and,
+    with read=True, sends it back after a reload. Works even where the hosting does not pass cookies on."""
+    global _keeper
+    if _keeper is None:
+        _keeper = st.components.v2.component('mc_login_keeper', js=_KEEP_JS)
+    return _keeper(key='mc_login_keeper', data=data, default={'key': None}, on_key_change=lambda: None)
+
+
 def write_cookie(value, max_age):
-    """Set (or clear, with max_age 0) the sign-in cookie in this browser. Runs as a tiny invisible script."""
-    if not all(ch.isalnum() or ch in '-_' for ch in value):   # only our own random key ever goes in here
-        return
-    st.iframe(
-        "<script>(function(){var d=window.parent.document;"
-        "var s=window.parent.location.protocol==='https:'?'; Secure':'';"
-        f"d.cookie='{LOGIN_COOKIE}={value}; Path=/; Max-Age={int(max_age)}; SameSite=Strict'+s;}})();</script>",
-        height=1)
+    """Store (or clear, with an empty value) this browser's sign-in key."""
+    if value and all(ch.isalnum() or ch in '-_' for ch in value):   # only our own random key ever goes in here
+        login_keeper(set=value, max_age=int(max_age))
+    elif not value:
+        login_keeper(clear=True)
 
 
-def cookie_key():
-    """The sign-in key from this browser's cookie, or None (anything odd is ignored, never trusted)."""
-    try:
-        v = st.context.cookies.get(LOGIN_COOKIE)
-    except Exception:
-        return None
+def _valid_key(v):
     return v if isinstance(v, str) and 20 <= len(v) <= 100 and all(ch.isalnum() or ch in '-_' for ch in v) else None
 
 
+def cookie_key():
+    """The sign-in key this browser sent as a cookie, or None (anything odd is ignored, never trusted)."""
+    try:
+        return _valid_key(st.context.cookies.get(LOGIN_COOKIE))
+    except Exception:
+        return None
+
+
 def resume_from_cookie():
-    """After a reload or in a new tab: sign back in with the browser's sign-in key and reopen the last page."""
+    """After a reload or in a new tab: sign back in with the browser's sign-in key and reopen the last page.
+    First the cookie (if the hosting passes it on); otherwise the page script reads the key from the browser."""
     if 'user' in st.session_state or st.session_state.get('signed_out'):
         return
     key = cookie_key()
+    if not key:
+        res = login_keeper(read=True)
+        sent = res.get('key') if hasattr(res, 'get') else getattr(res, 'key', None)
+        if sent is None and not st.session_state.get('keeper_waited'):
+            st.session_state.keeper_waited = True      # the page script has not answered yet: wait for it once
+            st.caption('Signing you in…')
+            st.button('Show the sign-in page')          # fallback if the browser blocks the page script
+            st.stop()
+        key = _valid_key(sent)
     info = db.resume_login(key, IDLE_MINUTES * 60, MAX_HOURS * 3600) if key else None
     if info:
         st.session_state.update(user=info['username'], role=info['role'], name=info['name'], page=info['page'],
