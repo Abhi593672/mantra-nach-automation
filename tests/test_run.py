@@ -40,7 +40,7 @@ def test_missing_bank_column_stops_the_upload_and_names_it(tmp_path):
     header = [h for h in BANK_HEADER if h != 'Reason Code']
     path = bank_file(tmp_path, [bank_row('U', 'T')[:7] + ['']], header=header)
     with pytest.raises(NachError, match='Reason Code'):
-        nach.analyse(path, 'x.xlsx', 'ops')
+        nach.analyse(path, 'x.xlsx', 'ops', product='SBL')
 
 
 def test_all_rows_are_kept_successful_and_failed(run):
@@ -168,12 +168,13 @@ def test_approval_switched_off_releases_file1_at_once(run):
 
 def test_reason_code_and_status_disagree_is_never_uploaded(tmp_path):
     nach.master_add(master_file(tmp_path, [('MCL10001', 'UMRN001')]), 'm.xlsx', 'ops')
-    rows = [bank_row('UMRN001', 'T1', result=('Bill Payment Failed', '00', ''))]
+    rows = [bank_row('UMRN001', 'T1', result=('Bill Payment Failed', '00', '')), bank_row('UMRN001', 'T2')]
     rid = nach.analyse(bank_file(tmp_path, rows), 'NACH-SBL.xlsx', 'ops')
     r = nach.get_run(rid)['rows'][0]
     assert not r['ok_for_file1'] and r['lan'] == 'MCL10001'
     nach.generate(rid, {}, 'ops')
     assert load_workbook(nach.get_run(rid)['files'][2]).active.max_row == 1  # has a LAN, so not in File 3
+    assert load_workbook(nach.get_run(rid)['files'][0]).active.max_row == 2  # only T2 goes to AllCloud
 
 
 def _users(*pairs):

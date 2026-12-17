@@ -32,7 +32,11 @@ def test_filters(tmp_path):
     assert [r['id'] for r in archive.find_runs(statuses=['APPROVED', 'DONE'])] == [sbl]
     assert [r['id'] for r in archive.find_runs(q='sgl collection')] == [sgl]
     t = archive.totals(archive.find_runs())
-    assert t['Runs'] == 2 and t['Rows to AllCloud'] == 3 and t['Amount to AllCloud (₹)'] == 2200
+    assert t['Runs'] == 2 and t['Rows in File 1'] == 3 and t['Amount in File 1 (₹)'] == 2200
+    assert t['Waiting for approval'] == 1 and t['Approved, not marked in AllCloud'] == 1
+    coll = date(2026, 11, 10)                          # the debit date inside both test files
+    assert len(archive.find_runs(coll, coll, by='collection')) == 2
+    assert archive.find_runs(today, today, by='collection') == []
 
 
 def test_file1_only_after_approval(tmp_path):
@@ -47,7 +51,7 @@ def test_zip_has_summary_combined_file1_and_a_folder_per_run(tmp_path):
     sbl, sgl = _two_runs(tmp_path)
     path, n = archive.build_zip(archive.find_runs(), str(tmp_path / 'out.zip'))
     names = zipfile.ZipFile(path).namelist()
-    day = date.today().strftime('%Y-%m-%d')
+    day = '2026-11-10'                                   # folders are named by collection date
     assert 'Summary.xlsx' in names and 'Combined_File1_AllCloud_Upload.xlsx' in names
     assert any(x.startswith(f'{day}/{sbl} (SBL)/File1_') for x in names)
     assert not any(x.startswith(f'{day}/{sgl} (SGL)/File1_') for x in names)          # not approved yet
