@@ -2,16 +2,19 @@
 
 ## First start (live version)
 1. Start the app (see "Install and run" or "Deploy").
-2. Sign in with the email ID **abhinav@sigmoidfrogs.com** (the main admin account) and the temporary password **`Admin@12345`**.
-   You must set your own strong password straight away.
+2. Before the first start, IT sets **FIRST_ADMIN_EMAIL** and **FIRST_ADMIN_PASSWORD** in the hosting secrets
+   (see `.streamlit/secrets.toml.example`). On an empty database the portal creates that one Admin; nothing about it is in the code.
+   Sign in with that email ID and starting password; you must set your own strong password straight away.
 3. *Users, settings & log* → **Add a member**: name, email ID, a starting password and the role
    (**Accounts**, **Operations**, **Checker** or **Admin**). Share the starting password with the person yourself;
    they sign in with their email ID and must choose their own password at first sign-in.
    Older accounts made with a username keep working; give them an email ID under **Change a member**.
 4. Security built in: 5 wrong passwords lock an account (Admin resets it), 20 minutes idle signs out, every action is in the activity log.
 
-**NACH flow:** LAN master (EMI DUE file or master sheet) → ICICI file upload (checked at once) → Review (duplicates) → **Send for approval** →
-Checker **Approves** (the maker cannot) → download File 1 → upload into AllCloud → **Mark as uploaded**.
+**NACH flow (4 screens):** *LAN master* → *New run*: upload the ICICI file(s) (SBL, SGL or both) → check → **Send for approval** →
+*Approvals*: a Checker sees the full File 1 and **Approves** (the maker cannot) → *NACH home*: the maker downloads File 1, uploads it into AllCloud and
+**Marks it as uploaded** (only the maker can; Admin can hand a run over). Every run is named by product and collection date, e.g.
+**SBL · Collection 10-11-2026 · 217 rows**.
 
 One web app with two systems (pick in the sidebar):
 
@@ -26,23 +29,27 @@ One web app with two systems (pick in the sidebar):
 
 | PRD requirement | In the app |
 |---|---|
-| LAN – UMRN master (columns **LAN ID**, **UMRN Number** / Unique regi number, or the monthly EMI DUE file); rows appended in Excel order; **repeated rows kept**; nothing deleted | **NACH · Master Upload** |
+| LAN – UMRN master (columns **LAN ID**, **UMRN Number** / Unique regi number, or the monthly EMI DUE file); rows appended in Excel order; **repeated rows kept**; nothing deleted | **LAN master** |
 | For each LAN only the number in its **last** row is used; older numbers are not accepted | automatic |
-| ICICI file: all 9 columns checked (upload stops and names a missing column); all rows kept | **NACH · ICICI File Upload** |
+| ICICI file: all 9 columns checked (upload stops and names a missing column); all rows kept | **New run** (one or more files; the product comes from the file name or is chosen) |
 | Unique_Registration_Number (UMRN) → LAN exact match against the latest UMRN of each LAN. File 3 Matching Status: **LAN Not Found** (not in master / only an older UMRN), **UMRN Missing**, **More Than One LAN Found** | automatic |
 | A row is **paid** only when **Reason Code = 00** and **Status = "Bill Payment Successful"**; if the two disagree the row is shown as "Check manually" and is not uploaded. Extra columns (e.g. a manual "Lan") are ignored | automatic |
 | Paid row with invalid amount or date → flagged, not in File 1 | automatic |
-| Duplicate Transaction ID (twice in the file, or already in File 1 of an earlier run) → Operations chooses **Include / Exclude** | review table before the files are made |
+| Transaction already in File 1 of an earlier run → left out automatically (shown as one line). Same Transaction ID twice in the file → Operations chooses **Include / Exclude** | **New run** |
+| The same file uploaded again while its run is still open, or with nothing new for AllCloud → stopped with the run it was done in | **New run** |
+| An empty File 1 cannot be sent for approval; a draft can be discarded with a reason | **New run** |
+| The Checker sees the full File 1 (searchable) and can download a copy marked NOT APPROVED (it fails if uploaded into AllCloud) | **Approvals** |
 | Processing summary (all 8 totals from the PRD) | shown on screen and saved |
 | File 1 AllCloud upload (exact 17 columns, Ledger `ICICI Bank`, voucher `TPSL-DD-MM-YYYY-NACH5287-ICIC`, Received Date as a real date dd/mm/yyyy), File 2 ICICI + LAN ID (all rows), File 3 **Unmatched UMRN Report** (every row without a LAN, any status, with its Matching Status; headers only if none) | download buttons |
-| Processing history: date/time, user, file, counts, unmatched, duplicate decisions, the three files; re-upload = new entry | **NACH · Processing History** |
+| Runs by collection date with who made, approved and uploaded each one and when, a timeline per run, every file, a ZIP of a period; find any transaction by LAN, Transaction ID, Reference ID, name or collection date; every download logged | **NACH home** |
 
 ## A2. Daily use
 
-1. **First time:** *NACH · Master Upload* → upload the month's **EMI DUE file**, or a master sheet with columns **LAN ID**, **UMRN Number** (an empty template can be downloaded there).
-2. Each ICICI file: *NACH · ICICI File Upload* → upload (checked at once) → *Review*: decide duplicates → tick → **Send for approval** → a Checker approves → *Output files*: download File 1. (Admin can switch approval off: then the button is **Create the three files**.)
-3. Upload **File 1** into AllCloud yourself.
-4. If File 3 has rows: add the missing LAN – reference number rows on *Master Upload*, then upload the **same** ICICI file again. The new run only puts the newly matched rows into File 1; rows already put into File 1 earlier are flagged as duplicates and excluded by default.
+1. **First time:** *LAN master* → upload the month's **EMI DUE file**, or a master sheet with columns **LAN ID**, **UMRN Number** (an empty template can be downloaded there).
+2. Each ICICI file: *New run* → upload (SBL, SGL or both) → **Check** → look at what is held back → tick → **Send for approval** →
+   a Checker approves on *Approvals* → on *NACH home* open the run and download File 1. (Admin can switch approval off: then the button is **Create the files**.)
+3. Upload **File 1** into AllCloud yourself, then press **Mark as uploaded to AllCloud** on the run.
+4. If File 3 has rows: add the missing LAN – reference number rows on *LAN master*, then upload the **same** ICICI file again. The new run only puts the newly matched rows into File 1; rows already put into File 1 earlier are flagged as duplicates and excluded by default.
 
 ## A3. Test data
 
@@ -67,13 +74,16 @@ engine/nach/
   excel.py     reading / writing Excel and CSV
   master.py    step 2  LAN - UMRN master
   matching.py  steps 4-5 matching, success check, duplicates, summary (pure functions)
-  outputs.py   File 1, File 2, File 3
-  runs.py      upload & check -> send for approval -> approve / send back -> mark as uploaded
+  outputs.py   File 1, File 2, File 3 (and the Checker's NOT APPROVED copy of File 1)
+  runs.py      upload & check -> send for approval -> approve / send back -> mark as uploaded; hand over, discard
+  archive.py   runs by date, their files, the ZIP of a period
+  lookup.py    find a transaction by LAN, Transaction ID, Reference ID, name or collection date
+screens/nach/  one file per screen; screens only show and ask, every rule is in engine/nach
 tests/         one test per rule of the process document (made-up data only)
 ```
 
-* `pytest` runs all tests (on a throw-away SQLite file; set `TEST_DATABASE_URL` to an **empty** PostgreSQL test database to run them on PostgreSQL too); `ruff check engine/nach tests nach_pages.py` checks code style.
-  Both run automatically on GitHub for every push (`.github/workflows/tests.yml`).
+* `pytest` runs all tests (on a throw-away SQLite file; set `TEST_DATABASE_URL` to an **empty** PostgreSQL test database to run them on PostgreSQL too); `ruff check app.py ui.py screens engine/nach engine/db.py tests` checks code style.
+  To run both on GitHub for every push, someone with GitHub workflow rights adds `.github/workflows/tests.yml` (kept outside the repo for now).
 * Real files are checked **only on a PC**, never on GitHub or the test site:
   `python tools/check_nach_real_files.py MASTER.xlsx "NACH-SBL COLLECTION.xlsx" "NACH-SGL COLLECTION.xlsx"`
   (add `--emi` when the master is an EMI DUE file). If an ICICI file has the client's own "Lan" column, every row is
@@ -122,7 +132,7 @@ Start Matching · Results · Reports · Session History · Admin (users, failed-
 
 Open **http://localhost:8501** (or http://SERVER-IP:8501 from other PCs on the office network).
 
-**Users:** a new database has one user, the main admin (**abhinav@sigmoidfrogs.com** / **Admin@12345**), whose password must be changed at first sign-in. Admin then adds the real members, who sign in with their email IDs.
+**Users:** a new database gets one Admin from the secrets **FIRST_ADMIN_EMAIL** / **FIRST_ADMIN_PASSWORD** (no name or password is in the code); that password must be changed at first sign-in. Admin then adds the real members, who sign in with their email IDs. The help contact in the menu and the WhatsApp group name are Admin settings.
 
 All data is kept in the `data/` folder (SQLite database + every session's inputs, screenshots and output files), or in PostgreSQL when `DATABASE_URL` is set (see Deploy). Back it up.
 
@@ -191,8 +201,9 @@ restricted, and the PRD itself (rule 16.9) says access must be tested before dev
 ## 8. Project layout
 
 ```
-app.py                  web app (UPI screens, login, admin)
-nach_pages.py           NACH screens
+app.py                  web app: sign-in, menu, home, UPI screens, admin
+ui.py                   Mantra Capital look (brand colours, cards, banners, timeline)
+screens/nach/           NACH screens: home, new_run, approvals, master, common
 config.json             formats, rules and template values
 engine/
   sources.py            ICICI statement + AllCloud report readers and validation
@@ -203,7 +214,7 @@ engine/
   outputs.py            the three Excel files
   service.py            session workflow, lock, validation, close, restart
   db.py                 storage (SQLite or PostgreSQL), users, audit log, stored files
-  nach/                 NACH package: rules, master, matching, outputs, runs (see A5)
+  nach/                 NACH package: rules, master, matching, outputs, runs, archive, lookup (see A5)
 tests/                  NACH tests (pytest), made-up data only
 tools/make_sample_data.py   creates the dummy test files
 tools/run_cli.py            command-line run (UPI)
