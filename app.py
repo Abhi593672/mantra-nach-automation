@@ -35,18 +35,20 @@ STATUS_ICON = {'OPEN': 'Open', 'LOCKED': 'Locked', 'MATCHING': 'Matching…', 'C
 # ------------------------------------------------------------------ navigation and access
 GROUPS = [
     ('Overview', [('home', 'Home')]),
-    ('ICICI NACH upload', [('NACH · Dashboard', 'Dashboard'), ('NACH · Master Upload', 'LAN master'), ('NACH · ICICI File Upload', 'ICICI file upload'),
-                           ('NACH · Review', 'Review'), ('NACH · Approvals', 'Approvals'), ('NACH · Output Files', 'Output files'), ('NACH · Processing History', 'Processing history')]),
+    ('ICICI NACH upload', [('NACH · Home', 'NACH home'), ('NACH · New Run', 'New run'), ('NACH · Approvals', 'Approvals'), ('NACH · Master Upload', 'LAN master')]),
     ('UPI reconciliation', [('Daily Session', "Today's session"), ('WhatsApp Download', 'WhatsApp payments'), ('Downloaded Payments', 'Screenshots & OCR'),
                             ('Start Matching', 'Start matching'), ('Results', 'Results'), ('Reports', 'Output files'), ('Session History', 'Session history')]),
     ('Administration', [('Admin', 'Users, settings & log')]),
 ]
 ACCESS = {
-    'Accounts': {'home', 'NACH · Output Files', 'NACH · Processing History', 'Daily Session', 'Results', 'Reports', 'Session History'},
-    'Operations': {'home', 'NACH · Dashboard', 'NACH · Master Upload', 'NACH · ICICI File Upload', 'NACH · Review', 'NACH · Output Files', 'NACH · Processing History',
+    'Accounts': {'home', 'NACH · Home', 'Daily Session', 'Results', 'Reports', 'Session History'},
+    'Operations': {'home', 'NACH · Home', 'NACH · New Run', 'NACH · Master Upload',
                    'Daily Session', 'WhatsApp Download', 'Downloaded Payments', 'Start Matching', 'Results', 'Reports', 'Session History'},
-    'Checker': {'home', 'NACH · Dashboard', 'NACH · Approvals', 'NACH · Output Files', 'NACH · Processing History', 'Results', 'Reports', 'Session History'},
+    'Checker': {'home', 'NACH · Home', 'NACH · Approvals', 'Results', 'Reports', 'Session History'},
 }
+# pages of the earlier 7-screen NACH layout (saved sign-ins, old links) open their new place
+OLD_PAGES = {'NACH · Dashboard': 'NACH · Home', 'NACH · Output Files': 'NACH · Home', 'NACH · Processing History': 'NACH · Home',
+             'NACH · ICICI File Upload': 'NACH · New Run', 'NACH · Review': 'NACH · New Run'}
 LABEL = {pid: lbl for _, items in GROUPS for pid, lbl in items}
 UPI_SUB = {'Daily Session': 'Accounts uploads the bank statement; Operations uploads the AllCloud report.',
            'WhatsApp Download': 'Read the payment screenshots from the collection group for the chosen dates.',
@@ -57,6 +59,7 @@ UPI_SUB = {'Daily Session': 'Accounts uploads the bank statement; Operations upl
 
 
 def can_view(role, pid):
+    pid = OLD_PAGES.get(pid, pid)
     return role == 'Admin' or pid in ACCESS.get(role, set())
 
 
@@ -111,8 +114,14 @@ def login_screen():
                     start_session(info['username'], info)
         st.caption(f'Forgot your password? Ask Admin to reset it. {db.MAX_FAILS} wrong attempts lock the account; '
                    f'you are signed out after {IDLE_MINUTES} minutes of no activity.')
-        if db.one("SELECT 1 x FROM users WHERE username='admin' AND must_change=1"):
+        if first_start():
             st.info(f'First start: sign in with **{db.ADMIN_EMAIL}** and the temporary password from the README, then add the real users.')
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def first_start():
+    """True until Admin has set their own password (asked at most every 5 minutes, not on every screen draw)."""
+    return bool(db.one("SELECT 1 x FROM users WHERE username='admin' AND must_change=1"))
 
 
 def start_session(user, info):
@@ -199,7 +208,7 @@ def resume_from_cookie():
         key = _valid_key(sent)
     info = db.resume_login(key, IDLE_MINUTES * 60, MAX_HOURS * 3600) if key else None
     if info:
-        st.session_state.update(user=info['username'], role=info['role'], name=info['name'], page=info['page'],
+        st.session_state.update(user=info['username'], role=info['role'], name=info['name'], page=OLD_PAGES.get(info['page'], info['page']),
                                 last_seen=time.time(), login_key=key, key_page=info['page'], key_touch=time.time())
 
 
@@ -232,7 +241,8 @@ user, role = st.session_state.user, st.session_state.role
 allowed = lambda k: role in CAN[k]
 if not can_view(role, st.session_state.get('page', 'home')):
     st.session_state.page = 'home'
-page = st.session_state.get('page', 'home')
+page = OLD_PAGES.get(st.session_state.get('page', 'home'), st.session_state.get('page', 'home'))
+st.session_state.page = page
 # remember activity and the open page for "stay signed in" (at most one database write a minute, or when the page changes)
 if st.session_state.pop('user_active', False) and (page != st.session_state.get('key_page') or time.time() - st.session_state.get('key_touch', 0) > 60):
     db.touch_login(st.session_state.get('login_key'), page)
@@ -276,7 +286,8 @@ with st.sidebar:
     if st.button('Sign out', key='logout', width='stretch'):
         sign_out('Signed out'); st.rerun()
 
-watch_nach_runs()
+if page == 'home' or page.startswith('NACH'):   # UPI screens are never refreshed by NACH changes
+    watch_nach_runs()
 
 # ------------------------------------------------------------------ home
 if page == 'home':
@@ -286,22 +297,30 @@ if page == 'home':
         for rid in nach.runs_with_status('PENDING'):
             todo.append((f'NACH run {rid} is waiting for your approval.', 'NACH · Approvals'))
     if role in ('Operations', 'Admin'):
-        for rid in nach.runs_with_status('APPROVED', 'DONE'):
-            todo.append((f'NACH run {rid} is approved. Download File 1, upload it into AllCloud, then mark it as uploaded.', 'NACH · Output Files'))
-        for rid in nach.runs_with_status('REVIEW'):
-            r = db.one('SELECT comment FROM nach_runs WHERE id=?', (rid,)) or {}   # only the comment, not every row of the run
-            todo.append((f'NACH run {rid} is a draft' + (f' (sent back: "{r["comment"]}")' if r.get('comment') else '') + '. Review it and send for approval.', 'NACH · Review'))
+        for r in db.rows("SELECT id, status, maker, owner, by_user, comment FROM nach_runs WHERE status IN ('REVIEW','APPROVED','DONE') ORDER BY at DESC, id DESC"):
+            if nach.owner(r) != user:
+                continue      # each person sees only their own runs here
+            if r['status'] == 'REVIEW':
+                todo.append((f"NACH run {r['id']} is a draft" + (f' (sent back: "{r["comment"]}")' if r.get('comment') else '') +
+                             '. Review it and send it for approval, or discard it.', 'NACH · New Run'))
+            else:
+                todo.append((f"NACH run {r['id']} is approved. Download File 1, upload it into AllCloud, then mark it as uploaded.", 'NACH · Home'))
     for i, (text, target) in enumerate(todo[:6]):
         c1, c2 = st.columns([5, 1])
-        c1.markdown(f'<div class="mc-banner" style="background:#FFF4DB;color:#5C3B00;margin:0"><b>Waiting for you:</b> {ui.esc(text)}</div>', unsafe_allow_html=True)
+        c1.markdown(f'<div class="mc-banner" style="background:#FFF4DB;color:#6B4500;margin:0"><b>Waiting for you:</b> {ui.esc(text)}</div>', unsafe_allow_html=True)
         if c2.button('Open', key=f'todo{i}', type='primary', width='stretch'):
+            rid = text.split()[2]
+            if target == 'NACH · Home':
+                st.session_state.nh_pick_want = rid
+            else:
+                st.session_state.nach_run = rid
             go(target); st.rerun()
     c1, c2 = st.columns(2)
     with c1.container(border=True):
         st.markdown('<div class="mc-kicker">Automation 1</div>', unsafe_allow_html=True)
         st.markdown('#### ICICI NACH Collection Upload')
-        st.caption('LAN master → ICICI file → automatic LAN lookup → review → approval → three Excel files.')
-        tgt = 'NACH · Dashboard' if can_view(role, 'NACH · Dashboard') else 'NACH · Processing History'
+        st.caption('Upload the ICICI file → LAN found automatically → review → a Checker approves → File 1 into AllCloud.')
+        tgt = 'NACH · Home'
         if st.button('Open NACH upload', type='primary', key='h1'):
             go(tgt); st.rerun()
     with c2.container(border=True):
@@ -663,6 +682,13 @@ elif page == 'Admin':
                 db.set_setting('nach_approval', 'on' if new_ap else 'off', user); st.rerun()
             st.markdown(f'Sign-in: lock after **{db.MAX_FAILS}** wrong attempts · sign out after **{IDLE_MINUTES}** minutes idle')
             st.markdown('Database: **' + ('PostgreSQL' if db.PG else 'Local file (SQLite)') + '**')
+            if st.button('Check database speed'):
+                t0 = time.time()
+                for _ in range(3):
+                    db.one('SELECT 1 x')
+                ms = (time.time() - t0) / 3 * 1000
+                st.info(f'One trip to the database takes about **{ms:.0f} ms**. A screen needs 3 to 6 trips. '
+                        + ('That is slow: the database is far from where the portal runs.' if ms > 150 else 'That is fine.'))
         with st.expander('UPI configuration (config.json)'):
             st.code(open(os.path.join(ROOT, 'config.json')).read(), language='json')
     with t3:
