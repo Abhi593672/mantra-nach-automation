@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime
 
@@ -41,10 +42,29 @@ def init() -> None:
             ('owner', 'TEXT'),          # who must mark it as uploaded (the maker, or whom Admin handed it to)
             ('closed_by', 'TEXT'),      # who discarded a draft
             ('closed_at', 'TEXT'),
+            ('fingerprint', 'TEXT'),    # SHA-256 of the uploaded file: the same file is recognised again
+            ('coll_from', 'TEXT'),      # collection (debit) dates found in the file, YYYY-MM-DD
+            ('coll_to', 'TEXT'),
+            ('n_rows', 'INTEGER'),
         ],
     )
     db.add_columns('nach_batches', [('source', 'TEXT'), ('rows_read', 'INTEGER'), ('known', 'INTEGER'), ('conflicts', 'INTEGER')])
     _ready = True
+    _fill_collection_dates()
+
+
+def collection_span(rows: list) -> tuple:
+    """(first, last) collection date of a run's rows as YYYY-MM-DD, or ('', '') if no row has a valid date."""
+    days = sorted({f'{d[6:10]}-{d[3:5]}-{d[0:2]}' for d in (r.get('date') or '' for r in rows) if len(d) == 10})
+    return (days[0], days[-1]) if days else ('', '')
+
+
+def _fill_collection_dates() -> None:
+    """Runs made before collection dates were stored get them once from their rows (adds data, changes nothing else)."""
+    for r in db.rows('SELECT id, rows FROM nach_runs WHERE coll_from IS NULL'):
+        rows = json.loads(r['rows'] or '[]')
+        first, last = collection_span(rows)
+        db.execute('UPDATE nach_runs SET coll_from=?, coll_to=?, n_rows=? WHERE id=?', (first, last, len(rows), r['id']))
 
 
 def folder(*parts: str) -> str:

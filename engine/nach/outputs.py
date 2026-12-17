@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from datetime import datetime
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 from .excel import style
 from .matching import in_file1, unmatched
@@ -115,3 +115,22 @@ def write_all(rows: list, folder: str, rid: str) -> list:
         file2_with_lan(rows, os.path.join(folder, f'File2_ICICI_Collection_with_LAN_{rid}.xlsx')),
         file3_unmatched(rows, os.path.join(folder, f'File3_Unmatched_UMRN_Report_{rid}.xlsx')),
     ]
+
+
+def file1_for_checking(file1_path: str, path: str) -> str:
+    """A copy of File 1 the Checker may download BEFORE approval. The first sheet says it is not approved, so the
+    copy fails if anyone tries to upload it into AllCloud; the 17 columns are on the second sheet."""
+    src = load_workbook(file1_path, read_only=True).active
+    wb = Workbook()
+    note = wb.active
+    note.title = 'NOT APPROVED'
+    for line in ('Draft for checking. NOT APPROVED.', 'Do not upload this file into AllCloud.',
+                 'After approval, Operations downloads the real File 1 from the portal.'):
+        note.append([line])
+    note.column_dimensions['A'].width = 70
+    ws = wb.create_sheet('File 1 (for checking)')
+    for row in src.iter_rows(values_only=True):
+        ws.append(list(row))
+    style(ws)
+    wb.save(path)
+    return path

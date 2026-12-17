@@ -1,6 +1,6 @@
 [project]
 name = "mantra-collection-portal"
-version = "1.1.0"
+version = "1.2.0"
 description = "Mantra Capital collection portal: ICICI NACH upload and UPI reconciliation"
 requires-python = ">=3.10"
 
@@ -21,7 +21,8 @@ ignore = ["E702", "E701", "SIM105", "SIM108"]
 [tool.ruff.lint.per-file-ignores]
 # Streamlit screens are kept compact on purpose (one statement per line would make them twice as long)
 "app.py" = ["E501", "B023", "SIM102"]
-"nach_pages.py" = ["E501", "B023", "SIM102"]
+"screens/**/*.py" = ["E501", "B023", "SIM102"]
+"ui.py" = ["E501"]   # the CSS block
 "engine/*.py" = ["E501"]
 "tools/*.py" = ["E501"]
 

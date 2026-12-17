@@ -11,7 +11,7 @@ from openpyxl.utils import get_column_letter
 
 from .rules import NachError
 
-HEADER_FILL = '005E64'
+HEADER_FILL = '006668'   # Mantra Monsoon
 
 
 def cell_text(v, fmt: str = '') -> str:

@@ -105,6 +105,16 @@ UPLOAD_STATUS = 'ToDo'
 RECEIVED_DATE_FORMAT = 'dd/mm/yyyy'  # real Excel date, as in the AllCloud template
 
 
+# ---------------------------------------------------------------- products (one ICICI file per product and debit date)
+PRODUCTS = ('SBL', 'SGL')
+
+
+def product_from_name(file_name: str) -> str:
+    """'NACH-SBL COLLECTION.xlsx' -> 'SBL'; '' when the name does not say (the screen then asks)."""
+    found = [p for p in PRODUCTS if p in file_name.upper()]
+    return found[0] if len(found) == 1 else ''
+
+
 # ---------------------------------------------------------------- run life cycle
 class RunStatus:
     REVIEW = 'REVIEW'  # uploaded and checked, maker reviewing
