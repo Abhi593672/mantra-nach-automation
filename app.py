@@ -73,7 +73,7 @@ def login_screen():
 <div class="n"><span>1</span>Upload the ICICI file. The LAN is found automatically.</div>
 <div class="n"><span>2</span>Review, then a second person approves.</div>
 <div class="n"><span>3</span>Download the AllCloud file in the exact 17-column format.</div>
-<p style="font-size:12px;color:#9FC9CB;margin-top:40px">Mantra Capital Ltd · Collection Portal v1.0</p></div>''', unsafe_allow_html=True)
+<p style="font-size:12px;color:#FFFFFF;margin-top:40px">Mantra Capital Ltd · Collection Portal v1.0</p></div>''', unsafe_allow_html=True)
     with right:
         st.write('')
         if st.session_state.get('must_change'):
@@ -332,7 +332,7 @@ def header(title, sub=''):
     ui.header('UPI reconciliation', LABEL.get(page, title), UPI_SUB.get(page, ''))
     if S:
         kind = {'CLOSED': 'good', 'FAILED': 'bad', 'OPEN': 'info'}.get(S['status'], 'warn')
-        st.markdown(f"Session **{S['id']}** &nbsp; {ui.pill(STATUS_ICON.get(S['status'], S['status']), kind)}" + (f" · <span style='color:#5A6E70'>{ui.esc(sub)}</span>" if sub else ''), unsafe_allow_html=True)
+        st.markdown(f"Session **{S['id']}** &nbsp; {ui.pill(STATUS_ICON.get(S['status'], S['status']), kind)}" + (f" · <span style='color:#333333'>{ui.esc(sub)}</span>" if sub else ''), unsafe_allow_html=True)
 
 
 def save_upload(f):
