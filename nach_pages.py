@@ -375,21 +375,38 @@ def render(page, user, role, go):
 
     # ------------------------------------------------------------ history
     elif page == 'NACH · Processing History':
-        h = nach.history()
-        if not h:
-            st.info('No runs yet.'); return
-        df = pd.DataFrame(h)
-        df['Amount ₹'] = df['Amount ₹'].map(lambda v: _inr(v) if v != '' else '')
-        st.dataframe(df[['Run', 'Product', 'Uploaded', 'Maker', 'Checker', 'File', 'Paid (00)', 'To AllCloud', 'Amount ₹', 'LAN not found', 'Status']], hide_index=True, width='stretch')
-        ui.banner('LAN not found? Add the missing LANs on <b>LAN master</b>, then upload the <b>same</b> ICICI file again. '
-                  'A new run is created; rows already in an approved File 1 are excluded automatically.', 'none')
-        pick = st.selectbox('Open run', [x['Run'] for x in h])
-        run = nach.get_run(pick)
-        if run['files'] and run['status'] in ('APPROVED', 'DONE', 'UPLOADED', 'PENDING'):
-            st.session_state.nach_run = pick
-            if st.button('Open its files'):
-                go('NACH · Output Files'); st.rerun()
-        logs = db.rows('SELECT at, username, action, detail FROM audit WHERE session_id=? ORDER BY at', (pick,))
-        if logs:
-            st.markdown('**Activity**')
-            st.dataframe(pd.DataFrame(logs).rename(columns={'at': 'Time', 'username': 'User', 'action': 'Action', 'detail': 'Detail'}), hide_index=True, width='stretch')
+        tab_runs, tab_log = st.tabs(['Runs', 'Activity log'])
+        with tab_log:
+            st.caption('Every NACH action, newest first: master uploads, ICICI uploads, sent for approval, approved, sent back, '
+                       'File 1 downloaded and marked as uploaded.')
+            q = st.text_input('Search (run, user, action or detail)', key='nach_log_q')
+            logs = db.rows("SELECT at, username, session_id, action, detail FROM audit "
+                           "WHERE session_id LIKE 'NR-%' OR session_id LIKE 'MB-%' OR action LIKE 'NACH%' ORDER BY at DESC LIMIT 2000")
+            if q:
+                ql = q.lower(); logs = [x for x in logs if ql in ' '.join(str(v) for v in x.values()).lower()]
+            if logs:
+                st.dataframe(pd.DataFrame(logs[:500]).rename(columns={'at': 'Time', 'username': 'User', 'session_id': 'Run / batch',
+                                                                      'action': 'Action', 'detail': 'Detail'}), hide_index=True, width='stretch')
+            else:
+                st.info('No NACH activity recorded yet.')
+        with tab_runs:
+            h = nach.history()
+            if not h:
+                st.info('No runs yet.'); return
+            df = pd.DataFrame(h)
+            df['Amount ₹'] = df['Amount ₹'].map(lambda v: _inr(v) if v != '' else '')
+            st.dataframe(df[['Run', 'Product', 'Uploaded', 'Maker', 'Checker', 'File', 'Paid (00)', 'To AllCloud', 'Amount ₹', 'LAN not found', 'Status']], hide_index=True, width='stretch')
+            ui.banner('LAN not found? Add the missing LANs on <b>LAN master</b>, then upload the <b>same</b> ICICI file again. '
+                      'A new run is created; rows already in an approved File 1 are excluded automatically.', 'none')
+            pick = st.selectbox('Open run', [x['Run'] for x in h])
+            run = nach.get_run(pick)
+            if run['files'] and run['status'] in ('APPROVED', 'DONE', 'UPLOADED', 'PENDING'):
+                st.session_state.nach_run = pick
+                if st.button('Open its files'):
+                    go('NACH · Output Files'); st.rerun()
+            logs = db.rows('SELECT at, username, action, detail FROM audit WHERE session_id=? ORDER BY at', (pick,))
+            st.markdown('**Activity for this run**')
+            if logs:
+                st.dataframe(pd.DataFrame(logs).rename(columns={'at': 'Time', 'username': 'User', 'action': 'Action', 'detail': 'Detail'}), hide_index=True, width='stretch')
+            else:
+                st.caption('No activity recorded for this run (the log may have been cleared after it was made).')
