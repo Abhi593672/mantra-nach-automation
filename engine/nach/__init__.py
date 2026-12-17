@@ -28,7 +28,18 @@ from .master import (
     read_master_file,
 )
 from .matching import not_going, summary
-from .rules import PRODUCTS, STATUS_TEXT, Match, NachError, NeedColumns, RunStatus, approval_on, product_from_name, voucher, voucher_bank
+from .rules import (
+    PRODUCTS,
+    STATUS_TEXT,
+    Match,
+    NachError,
+    NeedColumns,
+    RunStatus,
+    approval_on,
+    product_from_name,
+    voucher,
+    voucher_bank,
+)
 from .runs import (
     analyse,
     approve,

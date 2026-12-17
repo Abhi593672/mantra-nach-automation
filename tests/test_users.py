@@ -7,11 +7,18 @@ from engine import db
 PW = 'Start@12345'
 
 
-def test_admin_gets_email_and_signs_in_with_it():
+def test_first_admin_comes_from_the_secrets_not_the_code(monkeypatch):
+    email, pw = db.first_admin()
     db.init()
-    assert db.find_user(db.ADMIN_EMAIL)['username'] == 'admin'
-    ok, info = db.login(db.ADMIN_EMAIL.upper(), db.FIRST_ADMIN[1])
+    assert db.find_user(email)['username'] == 'admin'
+    ok, info = db.login(email.upper(), pw)
     assert ok and info['username'] == 'admin' and info['must_change']
+
+
+def test_no_secrets_no_admin(monkeypatch):
+    monkeypatch.delenv('FIRST_ADMIN_PASSWORD')
+    db.init()
+    assert not db.has_users()
 
 
 def test_member_added_by_admin_signs_in_with_email_and_must_change():

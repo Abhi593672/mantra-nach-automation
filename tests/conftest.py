@@ -7,6 +7,8 @@ import pytest
 from openpyxl import Workbook
 
 os.environ.pop('DATABASE_URL', None)  # tests run on a throw-away SQLite file ...
+os.environ['FIRST_ADMIN_EMAIL'] = 'first.admin@example.com'   # made-up first admin for tests (real ones live in secrets)
+os.environ['FIRST_ADMIN_PASSWORD'] = 'Test-Start@123'
 PG_URL = os.environ.get('TEST_DATABASE_URL', '')  # ... or, if set, on an empty PostgreSQL test database
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
