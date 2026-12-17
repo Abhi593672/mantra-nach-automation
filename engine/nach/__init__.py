@@ -8,10 +8,13 @@ Modules
   matching  steps 4-5 UMRN -> LAN, success check, duplicates, summary (pure functions)
   outputs   section 5 File 1, File 2, File 3
   runs      the run life cycle: upload & check, send for approval, approve / send back, mark as uploaded
+  archive   runs by date, their files and the ZIP of a period
+  lookup    find a transaction by LAN, Transaction ID, Reference ID, name or collection date
 
 Screens use this package as `from engine import nach` and call the names re-exported below.
 """
 
+from .lookup import find
 from .master import (
     batches,
     conflicts,
@@ -25,10 +28,11 @@ from .master import (
     read_master_file,
 )
 from .matching import not_going, summary
-from .rules import STATUS_TEXT, Match, NachError, NeedColumns, RunStatus, approval_on, voucher, voucher_bank
+from .rules import PRODUCTS, STATUS_TEXT, Match, NachError, NeedColumns, RunStatus, approval_on, product_from_name, voucher, voucher_bank
 from .runs import (
     analyse,
     approve,
+    collection_text,
     discard,
     export_not_found,
     file1_downloaded,
@@ -40,6 +44,7 @@ from .runs import (
     mark_uploaded,
     owner,
     pending_duplicates,
+    run_label,
     runs_with_status,
     send_back,
     status_signature,
@@ -49,6 +54,7 @@ from .runs import (
 from .store import init
 
 __all__ = [
+    'PRODUCTS',
     'STATUS_TEXT',
     'Match',
     'NachError',
@@ -57,7 +63,9 @@ __all__ = [
     'analyse',
     'approval_on',
     'approve',
+    'collection_text',
     'discard',
+    'find',
     'batches',
     'conflicts',
     'current_map',
@@ -73,6 +81,8 @@ __all__ = [
     'lookup',
     'mark_uploaded',
     'owner',
+    'product_from_name',
+    'run_label',
     'master_add',
     'master_export',
     'master_rows',

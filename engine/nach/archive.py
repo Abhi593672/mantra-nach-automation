@@ -1,9 +1,9 @@
-"""Processing history: find past runs by date / product / status and download their files.
+"""Runs by date: find past runs by collection or upload date / product / status and download their files.
 
 One run's files, or every file of the filtered runs as one ZIP:
-    Summary.xlsx                         one row per run
-    Combined_File1_AllCloud_Upload.xlsx  every approved File 1 row of the period (for checks and audit)
-    <date>/<run> (<product>)/            File 1 (approved runs only), File 2, File 3, the original ICICI file
+    Summary.xlsx                              one row per run
+    Combined_File1_AllCloud_Upload.xlsx       every approved File 1 row of the period (for checks and audit)
+    <collection date>/<run> (<product>)/      File 1 (approved runs only), File 2, File 3, the original ICICI file
 """
 
 from __future__ import annotations
@@ -19,22 +19,26 @@ from .. import db
 from .excel import style
 from .outputs import file1_allcloud
 from .rules import STATUS_TEXT, RunStatus
+from .runs import run_label
 from .store import init
 
 COLS = ('id, product, at, maker, by_user, checker, bank_file, stored, summary, status, files, approved_at, uploaded_by, uploaded_at, '
-        'done_at, comment, f1_dl, owner, closed_by, closed_at')
+        'done_at, comment, f1_dl, owner, closed_by, closed_at, fingerprint, coll_from, coll_to, n_rows')
+IN_FILE1_STATES = (RunStatus.PENDING, *RunStatus.APPROVED_STATES)   # runs whose File 1 exists
 
 
 def find_runs(date_from: date | None = None, date_to: date | None = None, product: str = 'All',
-              statuses: list | None = None, q: str = '') -> list:
-    """Runs uploaded between date_from and date_to (both days included), newest first."""
+              statuses: list | None = None, q: str = '', by: str = 'upload') -> list:
+    """Runs between date_from and date_to (both days included), newest first.
+    by='upload': the day the file was uploaded; by='collection': the debit date inside the ICICI file."""
     init()
+    col = 'coll_from' if by == 'collection' else 'at'
     sql, args = f'SELECT {COLS} FROM nach_runs WHERE 1=1', []
     if date_from:
-        sql += ' AND at >= ?'
+        sql += f' AND {col} >= ?'
         args.append(date_from.strftime('%Y-%m-%d'))
     if date_to:
-        sql += ' AND at < ?'
+        sql += f' AND {col} < ?'
         args.append((date_to + timedelta(days=1)).strftime('%Y-%m-%d'))
     if product and product != 'All':
         sql += ' AND product = ?'
@@ -43,7 +47,8 @@ def find_runs(date_from: date | None = None, date_to: date | None = None, produc
         sql += ' AND status IN (' + ','.join('?' * len(statuses)) + ')'
         args.extend(statuses)
     runs = []
-    for r in db.rows(sql + ' ORDER BY at DESC, id DESC', args):
+    order = 'coll_from DESC, at DESC, id DESC' if by == 'collection' else 'at DESC, id DESC'
+    for r in db.rows(f'{sql} ORDER BY {order}', args):
         r['summary'] = json.loads(r['summary']) if r['summary'] else {}
         r['files'] = json.loads(r['files']) if r['files'] else []
         runs.append(r)
@@ -54,13 +59,15 @@ def find_runs(date_from: date | None = None, date_to: date | None = None, produc
 
 
 def totals(runs: list) -> dict:
-    s = [r['summary'] for r in runs]
+    """Figures that never count a transaction twice: File 1 rows only exist once (a re-upload leaves out rows
+    already in an approved File 1), and drafts / discarded runs have no File 1."""
+    f1 = [r['summary'] for r in runs if r['status'] in IN_FILE1_STATES]
     return {
         'Runs': len(runs),
-        'Paid rows (code 00)': sum(x.get('Paid rows (code 00)', 0) for x in s),
-        'Rows to AllCloud': sum(x.get('Rows ready for AllCloud', 0) for x in s),
-        'Amount to AllCloud (₹)': round(sum(x.get('Amount ready for AllCloud (₹)', 0) or 0 for x in s), 2),
-        'Paid, LAN not found': sum(x.get('Paid, LAN not found', 0) for x in s),
+        'Rows in File 1': sum(x.get('Rows ready for AllCloud', 0) for x in f1),
+        'Amount in File 1 (₹)': round(sum(x.get('Amount ready for AllCloud (₹)', 0) or 0 for x in f1), 2),
+        'Waiting for approval': len([r for r in runs if r['status'] == RunStatus.PENDING]),
+        'Approved, not marked in AllCloud': len([r for r in runs if r['status'] in (RunStatus.APPROVED, RunStatus.DONE)]),
     }
 
 
@@ -85,19 +92,19 @@ def _summary_xlsx(runs: list, path: str) -> str:
     wb = Workbook()
     ws = wb.active
     ws.title = 'Runs'
-    head = ['Date', 'Time', 'Run', 'Product', 'ICICI file', 'Maker', 'Checker', 'Status', 'Total rows', 'Paid (00)',
+    head = ['Collection date', 'Uploaded', 'Run', 'Product', 'ICICI file', 'Maker', 'Checker', 'Status', 'Total rows', 'Paid (00)',
             'To AllCloud', 'Amount to AllCloud', 'Paid, LAN not found', 'Approved at', 'Uploaded to AllCloud by', 'Uploaded at']
     ws.append(head)
     for r in runs:
         s = r['summary']
-        ws.append([r['at'][:10], r['at'][11:19], r['id'], r.get('product') or '', r['bank_file'], r.get('maker') or r['by_user'],
+        ws.append([run_label(r).split(' · ')[1].replace('Collection ', ''), r['at'][:16], r['id'], r.get('product') or '', r['bank_file'],
+                   r.get('maker') or r['by_user'],
                    r.get('checker') or '', STATUS_TEXT.get(r['status'], r['status']), s.get('Total bank rows', ''),
                    s.get('Paid rows (code 00)', ''), s.get('Rows ready for AllCloud', ''), s.get('Amount ready for AllCloud (₹)', ''),
                    s.get('Paid, LAN not found', ''), r.get('approved_at') or '', r.get('uploaded_by') or '', r.get('uploaded_at') or ''])
     t = totals(runs)
     ws.append([])
-    ws.append(['Total', '', f"{t['Runs']} runs", '', '', '', '', '', '', t['Paid rows (code 00)'], t['Rows to AllCloud'],
-               t['Amount to AllCloud (₹)'], t['Paid, LAN not found']])
+    ws.append(['Total', '', f"{t['Runs']} runs", '', '', '', '', '', '', '', t['Rows in File 1'], t['Amount in File 1 (₹)']])
     style(ws)
     wb.save(path)
     return path
@@ -120,7 +127,7 @@ def build_zip(runs: list, path: str) -> tuple:
                     'Combined_File1_AllCloud_Upload.xlsx')
             n += 1
         for r in runs:
-            folder = f"{r['at'][:10]}/{r['id']}" + (f" ({r['product']})" if r.get('product') else '')
+            folder = f"{r.get('coll_from') or r['at'][:10]}/{r['id']}" + (f" ({r['product']})" if r.get('product') else '')
             for label, p in run_files(r):
                 name = ('Original_' + os.path.basename(p)) if label == 'Original ICICI file' else os.path.basename(p)
                 z.write(p, f'{folder}/{name}')

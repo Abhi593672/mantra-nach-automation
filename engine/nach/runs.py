@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -13,15 +14,56 @@ from . import outputs
 from .excel import find_col, read_table
 from .master import current_map
 from .matching import classify, in_file1, mark_duplicates, summary, unmatched
-from .rules import BANK_COLS, STATUS_TEXT, TEXT_COLS, NachError, RunStatus, approval_on
-from .store import folder, init, next_id
+from .rules import BANK_COLS, PRODUCTS, STATUS_TEXT, TEXT_COLS, NachError, RunStatus, approval_on, product_from_name
+from .store import collection_span, folder, init, next_id
 
 APPROVAL_OFF_USER = '(approval off)'
 
 
-def _product(file_name: str) -> str:
-    up = file_name.upper()
-    return 'SBL' if 'SBL' in up else 'SGL' if 'SGL' in up else ''
+def fingerprint(path: str) -> str:
+    """SHA-256 of the file's bytes: the same ICICI file always gives the same value, whatever it is called."""
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for block in iter(lambda: f.read(1 << 20), b''):
+            h.update(block)
+    return h.hexdigest()
+
+
+def collection_text(first: str, last: str) -> str:
+    """'2026-11-10', '2026-11-10' -> '10-11-2026'; a range when a file holds more than one debit date."""
+    def dmy(d):
+        return f'{d[8:10]}-{d[5:7]}-{d[0:4]}' if d else ''
+    if not first:
+        return 'no valid date'
+    return dmy(first) if first == last else f'{dmy(first)[:5]} to {dmy(last)}'
+
+
+def run_label(run: dict) -> str:
+    """How a run is shown everywhere: product, collection date and size, e.g. 'SBL · Collection 10-11-2026 · 217 rows'."""
+    parts = [run.get('product') or 'Product not set', 'Collection ' + collection_text(run.get('coll_from') or '', run.get('coll_to') or '')]
+    if run.get('n_rows'):
+        parts.append(f"{run['n_rows']} rows")
+    return ' · '.join(parts)
+
+
+def _open_run_with_same_file(fp: str):
+    return db.one("SELECT id, status, by_user, at FROM nach_runs WHERE fingerprint=? AND status IN ('REVIEW','PENDING') ORDER BY at DESC", (fp,))
+
+
+def _nothing_new(rows: list) -> str | None:
+    """Why this upload brings nothing new for AllCloud, or None. True when collected rows exist but every one
+    that could go to File 1 is already in an approved File 1 (the same file uploaded again)."""
+    if any(in_file1(r) for r in rows):
+        return None
+    already = [r for r in rows if r['ok_for_file1'] and 'Already in File 1' in r['dup_reason']]
+    if not already:
+        return None
+    runs = sorted({x.strip() for r in already for x in r['dup_reason'].split('Already in File 1 of run')[-1].split(',')})
+    waiting = len([r for r in rows if r['success'] and not r['ok_for_file1']])
+    msg = f'Nothing new in this file: its {len(already)} collected rows are already in AllCloud (run {", ".join(runs)}).'
+    if waiting:
+        msg += f' {waiting} collected row(s) still have no LAN: add them on LAN master first, then upload the file again.'
+    return msg
 
 
 def _keep_original(raw, idx: dict, v: dict) -> list:
@@ -34,9 +76,18 @@ def _keep_original(raw, idx: dict, v: dict) -> list:
     return out
 
 
-def analyse(path: str, original_name: str, user: str) -> str:
-    """Steps 3-5: read the ICICI file, check the nine columns, match every row, flag duplicates. Returns the run id."""
+def analyse(path: str, original_name: str, user: str, product: str = '') -> str:
+    """Steps 3-5: read the ICICI file, check the nine columns, match every row, flag duplicates. Returns the run id.
+    Stops (NachError) when the product is unknown, the same file is already an open run, or nothing in it is new."""
     init()
+    product = product or product_from_name(original_name)
+    if product not in PRODUCTS:
+        raise NachError('Choose the product (SBL or SGL) for this file.')
+    fp = fingerprint(path)
+    same = _open_run_with_same_file(fp)
+    if same:
+        raise NachError(f"This same file is already run {same['id']} ({STATUS_TEXT.get(same['status'])}, uploaded by "
+                        f"{same['by_user']} at {same['at'][:16]}). Open that run instead of uploading again.")
     headers, rows, raws = read_table(path)
     raws = raws or [None] * len(rows)
     idx = {c: find_col(headers, c) for c in BANK_COLS}
@@ -52,15 +103,21 @@ def analyse(path: str, original_name: str, user: str) -> str:
     for p in db.rows('SELECT txn_id, run_id FROM nach_uploaded'):
         earlier[p['txn_id']].append(p['run_id'])
     mark_duplicates(out, earlier)
+    why = _nothing_new(out)
+    if why:
+        raise NachError(why)
+    first, last = collection_span(out)
     rid = next_id('NR', 'nach_runs')
     dst = os.path.join(folder('runs', rid), os.path.basename(original_name))
     shutil.copy(path, dst)
     db.store_file(dst)
     db.execute(
-        'INSERT INTO nach_runs(id,at,by_user,bank_file,stored,status,rows,product,maker) VALUES(?,?,?,?,?,?,?,?,?)',
-        (rid, db.now(), user, original_name, dst, RunStatus.REVIEW, json.dumps(out), _product(original_name), user),
+        'INSERT INTO nach_runs(id,at,by_user,bank_file,stored,status,rows,product,maker,owner,fingerprint,coll_from,coll_to,n_rows) '
+        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        (rid, db.now(), user, original_name, dst, RunStatus.REVIEW, json.dumps(out), product, user, user, fp, first, last, len(out)),
     )
-    db.audit(user, rid, 'NACH file uploaded and checked', f'{original_name}: {len(out)} rows')
+    db.audit(user, rid, 'NACH file uploaded and checked',
+             f'{original_name} · {product} · collection {collection_text(first, last)} · {len(out)} rows')
     _changed()
     return rid
 
@@ -89,6 +146,9 @@ def generate(rid: str, decisions: dict, user: str):
         if r['dup_group'] and r['ok_for_file1']:
             r['decision'] = decisions.get(str(r['n']), decisions.get(r['n'], r.get('decision', 'Exclude')))
             r['decided'] = True
+    if not any(in_file1(r) for r in rows):
+        raise NachError('Nothing to send: File 1 would be empty (no collected row with a LAN is left). '
+                        'Fix the rows on LAN master and upload again, or discard this draft.')
     files = outputs.write_all(rows, folder('runs', rid), rid)
     for p in files:
         db.store_file(p)
