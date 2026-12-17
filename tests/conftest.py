@@ -6,7 +6,8 @@ import sys
 import pytest
 from openpyxl import Workbook
 
-os.environ.pop('DATABASE_URL', None)  # tests always run on a throw-away SQLite file
+os.environ.pop('DATABASE_URL', None)  # tests run on a throw-away SQLite file ...
+PG_URL = os.environ.get('TEST_DATABASE_URL', '')  # ... or, if set, on an empty PostgreSQL test database
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from engine import db  # noqa: E402
@@ -23,6 +24,17 @@ def fresh_db(tmp_path, monkeypatch):
     monkeypatch.setattr(db, 'DB_PATH', str(tmp_path / 'data' / 'recon.db'))
     monkeypatch.setattr(db, '_ready', False)
     monkeypatch.setattr(store, '_ready', False)
+    from engine.nach import runs
+    runs._changed()
+    db._settings_cache['map'] = None
+    if PG_URL:
+        monkeypatch.setattr(db, 'DATABASE_URL', PG_URL)
+        monkeypatch.setattr(db, 'PG', True)
+        import psycopg
+        with psycopg.connect(PG_URL, autocommit=True) as c:
+            c.execute('DROP SCHEMA public CASCADE')
+            c.execute('CREATE SCHEMA public')
+        db._pg_idle.clear()
     yield
 
 

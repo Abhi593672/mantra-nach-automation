@@ -1,0 +1,64 @@
+"""Members sign in with their email ID; Admin sets the starting password; old usernames keep working."""
+
+import pytest
+
+from engine import db
+
+PW = 'Start@12345'
+
+
+def test_admin_gets_email_and_signs_in_with_it():
+    db.init()
+    assert db.find_user(db.ADMIN_EMAIL)['username'] == 'admin'
+    ok, info = db.login(db.ADMIN_EMAIL.upper(), db.FIRST_ADMIN[1])
+    assert ok and info['username'] == 'admin' and info['must_change']
+
+
+def test_member_added_by_admin_signs_in_with_email_and_must_change():
+    db.init()
+    db.add_user('priya@mantracapital.in', PW, 'Checker', full_name='Priya', email='Priya@MantraCapital.in')
+    ok, info = db.login(' priya@mantracapital.in ', PW)
+    assert ok and info['role'] == 'Checker' and info['must_change'] and info['name'] == 'Priya'
+    db.set_password(info['username'], 'Own@pass987', must_change=0)
+    ok, info = db.login('priya@mantracapital.in', 'Own@pass987')
+    assert ok and not info['must_change']
+
+
+def test_old_username_still_works_until_email_given():
+    db.init()
+    db.add_user('abhinav.ops', PW, 'Operations')
+    assert db.login('abhinav.ops', PW)[0]
+    db.set_email('abhinav.ops', 'ops@mantracapital.in')
+    ok, info = db.login('ops@mantracapital.in', PW)
+    assert ok and info['username'] == 'abhinav.ops'
+
+
+def test_wrong_password_and_lock():
+    db.init()
+    db.add_user('a@b.in', PW, 'Operations', email='a@b.in')
+    for _ in range(db.MAX_FAILS):
+        ok, info = db.login('a@b.in', 'nope')
+    assert not ok and 'locked' in info['error']
+    db.reset_password('a@b.in', 'Reset@99999')
+    ok, info = db.login('a@b.in', 'Reset@99999')
+    assert ok and info['must_change']
+
+
+def test_email_checks():
+    db.init()
+    db.add_user('x@y.in', PW, 'Accounts', email='x@y.in')
+    assert db.valid_email('Name.Surname@mantracapital.in')
+    assert not db.valid_email('name@') and not db.valid_email('no-at-sign')
+    assert db.email_taken('X@Y.in') and not db.email_taken('x@y.in', except_user='x@y.in')
+    assert not db.login('unknown@y.in', PW)[0]
+
+
+def test_writes_in_one_block_are_all_or_nothing():
+    db.init()
+    with pytest.raises(RuntimeError), db.conn() as c:
+        c.execute('INSERT INTO settings VALUES(?,?,?,?)', ('k1', 'v', 'u', db.now()))
+        raise RuntimeError('stop')
+    assert db.one('SELECT 1 x FROM settings WHERE key=?', ('k1',)) is None
+    with db.conn() as c:
+        c.execute('INSERT INTO settings VALUES(?,?,?,?)', ('k2', 'v', 'u', db.now()))
+    assert db.get_setting('k2') == 'v'

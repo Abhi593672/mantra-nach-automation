@@ -50,74 +50,117 @@ def _pg_sql(sql):
     return sql
 
 
-_pg_lock = threading.RLock()   # one shared connection; one user of it at a time
-_pg_state = {'c': None, 'used': 0.0}
+_pg_pool_lock = threading.Lock()   # guards the list of idle connections only
+_pg_idle = []                       # open connections not in use: [(connection, last_used), ...]
+_PG_MAX_IDLE = 4
+_WRITE = re.compile(r'^\s*(INSERT|UPDATE|DELETE|CREATE|ALTER|DROP)\b', re.I)
 
 
-def _pg_connection():
-    """One open connection, reused (opening a new one to a far-away database costs about a second)."""
+def _pg_open():
+    """A new connection in autocommit mode: a read costs one trip to the database, not two
+    (no separate COMMIT). Writes still run inside a transaction (see _PgConn)."""
     import psycopg
     from psycopg.rows import dict_row
-    c = _pg_state['c']
+    return psycopg.connect(DATABASE_URL, row_factory=dict_row, prepare_threshold=None, connect_timeout=15,
+                           keepalives=1, keepalives_idle=30, autocommit=True)
+
+
+def _pg_take():
+    """Reuse an idle connection (opening a new one to a far-away database costs about a second).
+    Several users can now work at the same time instead of queueing for one shared connection."""
+    while True:
+        with _pg_pool_lock:
+            item = _pg_idle.pop() if _pg_idle else None
+        if item is None:
+            return _pg_open()
+        c, used = item
+        if c.closed or c.broken:
+            continue
+        if time.time() - used > 60:   # idle a while: the pooler may have dropped it, test once
+            try:
+                c.execute('SELECT 1')
+            except Exception:
+                try:
+                    c.close()
+                except Exception:
+                    pass
+                continue
+        return c
+
+
+def _pg_give(c):
     if c is None or c.closed or c.broken:
-        c = psycopg.connect(DATABASE_URL, row_factory=dict_row, prepare_threshold=None, connect_timeout=15,
-                            keepalives=1, keepalives_idle=30)
-        _pg_state['c'] = c
-    return c
+        return
+    with _pg_pool_lock:
+        if len(_pg_idle) < _PG_MAX_IDLE:
+            _pg_idle.append((c, time.time()))
+            return
+    c.close()
 
 
 class _PgConn:
-    """Small wrapper so the rest of the app can keep using sqlite-style calls."""
+    """Small wrapper so the rest of the app can keep using sqlite-style calls.
+    Reads run straight away (autocommit). The first write opens a transaction, so all writes made
+    inside one `with db.conn()` block are saved together or not at all."""
     def __init__(self):
-        _pg_lock.acquire()
-        try:
-            self.c = _pg_connection()
-            if time.time() - _pg_state['used'] > 60:   # idle a while: the pooler may have dropped it, test once
-                try:
-                    self.c.execute('SELECT 1')
-                except Exception:
-                    _pg_state['c'] = None
-                    self.c = _pg_connection()
-            _pg_state['used'] = time.time()
-        except Exception:
-            _pg_lock.release()
-            raise
+        self.c = _pg_take()
+        self.tx = False
+        self._used = False
+
+    def _begin_if_write(self, sql):
+        if not self.tx and _WRITE.match(sql):
+            self.c.execute('BEGIN')
+            self.tx = True
 
     def execute(self, sql, args=()):
         import psycopg
-        first = not getattr(self, '_used', False)
+        first = not self._used
         self._used = True
         try:
+            self._begin_if_write(sql)
             return self.c.execute(_pg_sql(sql), args)
         except psycopg.OperationalError:
-            if not first or self.c.info.transaction_status not in (0, 3, 4):   # only a fresh, dropped connection is retried
+            if not first:   # only a fresh, dropped connection is retried
                 raise
-            _pg_state['c'] = None
-            self.c = _pg_connection()
+            try:
+                self.c.close()
+            except Exception:
+                pass
+            self.c = _pg_open()
+            self.tx = False
+            self._begin_if_write(sql)
             return self.c.execute(_pg_sql(sql), args)
 
     def executemany(self, sql, seq):
         seq = list(seq)
         if seq:
+            self._used = True
+            self._begin_if_write(sql)
             with self.c.cursor() as cur:
                 cur.executemany(_pg_sql(sql), seq)
 
     def executescript(self, script):
         for part in script.split(';'):
             if part.strip():
-                self.c.execute(_pg_sql(part))
+                self.execute(part)
 
     def __enter__(self):
         return self
 
     def __exit__(self, et, ev, tb):
+        ok = True
         try:
-            if et is None: self.c.commit()
-            else: self.c.rollback()
+            if self.tx:
+                self.c.execute('COMMIT' if et is None else 'ROLLBACK')
         except Exception:
-            _pg_state['c'] = None   # broken: a fresh connection is opened next time
-        finally:
-            _pg_lock.release()
+            ok = False
+        if ok:
+            _pg_give(self.c)
+        else:
+            try:
+                self.c.close()
+            except Exception:
+                pass
 
 
 def now():
@@ -136,6 +179,7 @@ _ready = False
 
 ROLES = ('Accounts', 'Operations', 'Checker', 'Admin')
 FIRST_ADMIN = ('admin', 'Admin@12345')   # created once on an empty database; must be changed at first sign-in
+ADMIN_EMAIL = 'abhinav@sigmoidfrogs.com'   # email ID the main admin account signs in with
 MAX_FAILS = 5
 
 
@@ -160,21 +204,26 @@ def init(default_users=True):
         return
     with conn() as c:
         c.executescript(SCHEMA)
-    add_columns('users', [('full_name', 'TEXT'), ('must_change', 'INTEGER DEFAULT 0'), ('failed', 'INTEGER DEFAULT 0'), ('last_login', 'TEXT')])
+    add_columns('users', [('full_name', 'TEXT'), ('must_change', 'INTEGER DEFAULT 0'), ('failed', 'INTEGER DEFAULT 0'), ('last_login', 'TEXT'),
+                          ('email', 'TEXT')])
     with conn() as c:
         if default_users and not c.execute('SELECT 1 FROM users').fetchone():
-            add_user(FIRST_ADMIN[0], FIRST_ADMIN[1], 'Admin', c, full_name='Administrator', must_change=1)
+            add_user(FIRST_ADMIN[0], FIRST_ADMIN[1], 'Admin', c, full_name='Administrator', must_change=1, email=ADMIN_EMAIL)
+    # the main admin account signs in with its email ID (only if nobody else uses that email)
+    if not one('SELECT 1 x FROM users WHERE lower(email)=? AND username<>?', (ADMIN_EMAIL, FIRST_ADMIN[0])):
+        execute("UPDATE users SET email=? WHERE username=? AND (email IS NULL OR email='')", (ADMIN_EMAIL, FIRST_ADMIN[0]))
     _ready = True
 
 def _hash(pw, salt):
     return hashlib.pbkdf2_hmac('sha256', pw.encode(), salt.encode(), 120000).hex()
 
-def add_user(username, pw, role, c=None, full_name='', must_change=1):
+def add_user(username, pw, role, c=None, full_name='', must_change=1, email=None):
     salt = secrets.token_hex(8)
-    q = 'INSERT INTO users(username,pw_hash,salt,role,active,created_at,full_name,must_change,failed) VALUES(?,?,?,?,1,?,?,?,0)'
+    email = (email or '').strip().lower() or None
+    q = 'INSERT INTO users(username,pw_hash,salt,role,active,created_at,full_name,must_change,failed,email) VALUES(?,?,?,?,1,?,?,?,0,?)'
     def go(cx):
         cx.execute('DELETE FROM users WHERE username=?', (username,))
-        cx.execute(q, (username, _hash(pw, salt), salt, role, now(), full_name, must_change))
+        cx.execute(q, (username, _hash(pw, salt), salt, role, now(), full_name, must_change, email))
     if c is not None:
         go(c)
     else:
@@ -187,13 +236,40 @@ def check_login(username, pw):
     return info['role'] if ok else None
 
 
-def login(username, pw):
-    """Returns (ok, info). info = {role, must_change} on success, {error} otherwise. Locks after MAX_FAILS wrong passwords."""
+EMAIL_RE = re.compile(r'^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$')
+
+
+def valid_email(email):
+    return bool(EMAIL_RE.match((email or '').strip().lower()))
+
+
+def find_user(login_id):
+    """The user whose email ID (or, for older accounts, username) is login_id."""
     init()
-    username = (username or '').strip().lower()
-    r = one('SELECT * FROM users WHERE username=?', (username,))
+    k = (login_id or '').strip().lower()
+    if not k:
+        return None
+    return one('SELECT * FROM users WHERE lower(email)=?', (k,)) or one('SELECT * FROM users WHERE username=?', (k,))
+
+
+def email_taken(email, except_user=None):
+    e = (email or '').strip().lower()
+    r = one('SELECT username FROM users WHERE lower(email)=? OR username=?', (e, e))
+    return bool(r) and r['username'] != except_user
+
+
+def set_email(username, email):
+    execute('UPDATE users SET email=? WHERE username=?', ((email or '').strip().lower() or None, username))
+
+
+def login(login_id, pw):
+    """Sign in with the email ID (or an older account's username).
+    Returns (ok, info). info = {username, role, must_change, name} on success, {error} otherwise.
+    Locks after MAX_FAILS wrong passwords."""
+    r = find_user(login_id)
     if not r:
-        return False, dict(error='Wrong username or password.')
+        return False, dict(error='Wrong email ID or password.')
+    username = r['username']
     if not r['active']:
         return False, dict(error='This account is disabled. Contact Admin.')
     fails = r.get('failed') or 0
@@ -205,9 +281,9 @@ def login(username, pw):
         if fails >= MAX_FAILS:
             return False, dict(error='This account is now locked. Ask Admin to reset the password.')
         left = MAX_FAILS - fails
-        return False, dict(error='Wrong username or password.' + (f' {left} attempts left.' if left <= 2 else ''))
+        return False, dict(error='Wrong email ID or password.' + (f' {left} attempts left.' if left <= 2 else ''))
     execute('UPDATE users SET failed=0, last_login=? WHERE username=?', (now(), username))
-    return True, dict(role=r['role'], must_change=bool(r.get('must_change')), name=r.get('full_name') or username)
+    return True, dict(username=username, role=r['role'], must_change=bool(r.get('must_change')), name=r.get('full_name') or username)
 
 
 def password_problem(pw, old_pw=None):
@@ -229,9 +305,10 @@ def temp_password():
     return 'Tmp@' + secrets.token_hex(4) + 'X9'
 
 
-def reset_password(username):
-    """New temporary password (shown once); unlocks the account; must be changed at next sign-in."""
-    pw = temp_password()
+def reset_password(username, pw=None):
+    """Set a temporary password (typed by Admin, or made up if none); unlocks the account;
+    the user must choose their own at the next sign-in."""
+    pw = pw or temp_password()
     set_password(username, pw, must_change=1)
     return pw
 
@@ -295,14 +372,21 @@ def fetch_file(path):
     return path
 
 
+_settings_cache = {'at': 0.0, 'map': None}
+_SETTINGS_TTL = 30.0   # seconds; settings change rarely, and a change here clears the cache at once
+
+
 def get_setting(key, default=None):
     init()
-    r = one('SELECT value FROM settings WHERE key=?', (key,))
-    return r['value'] if r else default
+    if _settings_cache['map'] is None or time.time() - _settings_cache['at'] > _SETTINGS_TTL:
+        _settings_cache['map'] = {r['key']: r['value'] for r in rows('SELECT key, value FROM settings')}
+        _settings_cache['at'] = time.time()
+    return _settings_cache['map'].get(key, default)
 
 
 def set_setting(key, value, user=''):
     with conn() as c:
         c.execute('DELETE FROM settings WHERE key=?', (key,))
         c.execute('INSERT INTO settings VALUES(?,?,?,?)', (key, value, user, now()))
+    _settings_cache['map'] = None
     audit(user, '', 'Setting changed', f'{key} = {value}')

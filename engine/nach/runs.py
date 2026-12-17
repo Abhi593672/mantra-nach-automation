@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import time
 from collections import defaultdict
 
 from .. import db
@@ -60,6 +61,7 @@ def analyse(path: str, original_name: str, user: str) -> str:
         (rid, db.now(), user, original_name, dst, RunStatus.REVIEW, json.dumps(out), _product(original_name), user),
     )
     db.audit(user, rid, 'NACH file uploaded and checked', f'{original_name}: {len(out)} rows')
+    _changed()
     return rid
 
 
@@ -97,6 +99,7 @@ def generate(rid: str, decisions: dict, user: str):
         (RunStatus.PENDING, json.dumps(rows), json.dumps(sm), json.dumps(dec), json.dumps(files), db.now(), user, rid),
     )
     db.audit(user, rid, 'NACH run sent for approval' if approval_on() else 'NACH files created', sm)
+    _changed()
     if not approval_on():
         approve(rid, APPROVAL_OFF_USER)
     return sm, files
@@ -123,6 +126,7 @@ def approve(rid: str, user: str) -> None:
     )
     db.execute('UPDATE nach_runs SET status=?, checker=?, approved_at=? WHERE id=?', (RunStatus.APPROVED, user, db.now(), rid))
     db.audit(user, rid, 'NACH run approved', f'{len(f1)} rows for AllCloud')
+    _changed()
 
 
 def send_back(rid: str, user: str, comment: str) -> None:
@@ -139,11 +143,13 @@ def send_back(rid: str, user: str, comment: str) -> None:
         (RunStatus.REVIEW, json.dumps(rows), comment.strip(), rid),
     )
     db.audit(user, rid, 'NACH run sent back', comment.strip())
+    _changed()
 
 
 def file1_downloaded(rid: str, user: str) -> None:
     db.execute('UPDATE nach_runs SET f1_dl=1 WHERE id=?', (rid,))
     db.audit(user, rid, 'File 1 downloaded', '')
+    _changed()
 
 
 def mark_uploaded(rid: str, user: str) -> None:
@@ -156,6 +162,7 @@ def mark_uploaded(rid: str, user: str) -> None:
         'UPDATE nach_runs SET status=?, uploaded_by=?, uploaded_at=? WHERE id=?', (RunStatus.UPLOADED, user, db.now(), rid)
     )
     db.audit(user, rid, 'Marked as uploaded to AllCloud', '')
+    _changed()
 
 
 def unmatched_count(rows: list) -> int:
@@ -170,7 +177,8 @@ def export_not_found(rid: str, path: str) -> str:
 def history() -> list:
     init()
     out = []
-    for r in db.rows('SELECT * FROM nach_runs ORDER BY at DESC'):
+    # only the columns the table shows: 'rows' holds every line of every run and made this page slow
+    for r in db.rows('SELECT id, product, at, maker, by_user, checker, bank_file, summary, status FROM nach_runs ORDER BY at DESC'):
         sm = json.loads(r['summary']) if r['summary'] else {}
         out.append(
             {
@@ -191,13 +199,29 @@ def history() -> list:
     return out
 
 
-def runs_with_status(*statuses: str) -> list:
+_status_cache = {'at': 0.0, 'rows': None}
+_STATUS_TTL = 3.0   # seconds; one screen asks several times, the database is asked once
+
+
+def _statuses() -> list:
+    """(id, status) of every run, newest first, shared by the sidebar, home page and live updates."""
     init()
-    q = ','.join('?' * len(statuses))
-    return [r['id'] for r in db.rows(f'SELECT id FROM nach_runs WHERE status IN ({q}) ORDER BY at DESC', statuses)]
+    now = time.time()
+    if _status_cache['rows'] is None or now - _status_cache['at'] > _STATUS_TTL:
+        _status_cache['rows'] = db.rows('SELECT id, status FROM nach_runs ORDER BY at DESC')
+        _status_cache['at'] = now
+    return _status_cache['rows']
+
+
+def _changed() -> None:
+    """Call after any change to nach_runs so the next screen reads fresh statuses."""
+    _status_cache['rows'] = None
+
+
+def runs_with_status(*statuses: str) -> list:
+    return [r['id'] for r in _statuses() if r['status'] in statuses]
 
 
 def status_signature() -> tuple:
     """Cheap fingerprint of every run's status; changes when any run is created, sent, approved, sent back or uploaded."""
-    init()
-    return tuple((r['id'], r['status']) for r in db.rows('SELECT id, status FROM nach_runs ORDER BY id'))
+    return tuple(sorted((r['id'], r['status']) for r in _statuses()))
