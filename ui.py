@@ -16,8 +16,12 @@ LOGO = os.path.join(ROOT, 'engine', 'logo.png')   # kept for older code; the por
 CSS = """
 <style>
 .stApp {background:#E7F0EB; color:#333333;}
-#MainMenu, footer, header[data-testid="stHeader"] {visibility:hidden; height:0;}
-.block-container {padding-top:1.4rem; max-width:1240px;}
+#MainMenu, footer, [data-testid="stMainMenu"], [data-testid="stToolbarActions"], [data-testid="stAppDeployButton"], [data-testid="stDecoration"] {display:none;}
+/* keep Streamlit's top bar (it holds the button that opens a closed menu) but make it invisible */
+header[data-testid="stHeader"] {background:transparent; height:3rem;}
+[data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapsedControl"] button {background:#006668 !important; color:#FFFFFF !important; border-radius:8px;}
+[data-testid="stExpandSidebarButton"] svg, [data-testid="stSidebarCollapsedControl"] svg {fill:#FFFFFF; color:#FFFFFF;}
+.block-container {padding-top:2.6rem; max-width:1240px;}
 section[data-testid="stSidebar"] {background:#006668;}
 section[data-testid="stSidebar"] * {color:#FFFFFF;}
 section[data-testid="stSidebar"] .navhead {font-size:12px; font-weight:600; color:#FFFFFF !important; opacity:.85; margin:16px 6px 4px;}
@@ -53,15 +57,19 @@ div[data-testid="stVerticalBlockBorderWrapper"] {background:#FFFFFF; border-radi
 .mc-login-left .n {display:flex; gap:12px; align-items:flex-start; margin:12px 0; color:#FFFFFF; font-size:14px;}
 .mc-login-left .n span {width:26px; height:26px; border-radius:13px; background:#ED145B; display:inline-flex; align-items:center; justify-content:center; font-size:12px; font-weight:600; flex:none; color:#FFFFFF;}
 .mc-logo {display:inline-block; padding:6px 0;}
+.mc-tl {list-style:none; margin:4px 0 8px; padding:0;}
+.mc-tl li {position:relative; padding:0 0 12px 22px; font-size:14px; line-height:1.45; color:#333333;}
+.mc-tl li:before {content:''; position:absolute; left:4px; top:5px; width:10px; height:10px; border-radius:5px; background:#006668;}
+.mc-tl li:after {content:''; position:absolute; left:8px; top:17px; bottom:0; width:2px; background:#E5E7DF;}
+.mc-tl li:last-child:after {display:none;}
+.mc-tl li.next:before {background:#FFFFFF; border:2px solid #ED145B; width:6px; height:6px;}
+.mc-tl .t {color:#333333; font-size:12px;}
 </style>
 """
 
 
 def setup():
     st.markdown(CSS, unsafe_allow_html=True)
-
-
-
 
 
 def logo_html(height=36):
@@ -113,3 +121,9 @@ def progress_line(title, labels, reached):
                      f'color:{"#FFFFFF" if done else TEXT}">{"✓" if done else i + 1}</span>{esc(l)}</span>'
                      + (f'<span style="color:{TEXT}">→</span>' if i < len(labels) - 1 else ''))
     st.markdown(f'<div class="mc-steps"><b style="font-size:13px;margin-right:6px">{esc(title)}</b>' + ''.join(parts) + '</div>', unsafe_allow_html=True)
+
+
+def timeline(items):
+    """Vertical list of steps: [(text_html, when, is_next), ...]."""
+    li = ''.join(f'<li class="{"next" if nxt else ""}">{t}' + (f'<br><span class="t">{esc(w)}</span>' if w else '') + '</li>' for t, w, nxt in items)
+    st.markdown(f'<ul class="mc-tl">{li}</ul>', unsafe_allow_html=True)

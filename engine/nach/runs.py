@@ -95,8 +95,8 @@ def generate(rid: str, decisions: dict, user: str):
     sm = summary(rows)
     dec = {str(r['n']): dict(txn=r['txn'], decision=r['decision'], reason=r['dup_reason']) for r in rows if r.get('decided')}
     db.execute(
-        'UPDATE nach_runs SET status=?, rows=?, summary=?, decisions=?, files=?, done_at=?, maker=?, comment=NULL WHERE id=?',
-        (RunStatus.PENDING, json.dumps(rows), json.dumps(sm), json.dumps(dec), json.dumps(files), db.now(), user, rid),
+        'UPDATE nach_runs SET status=?, rows=?, summary=?, decisions=?, files=?, done_at=?, maker=?, owner=?, comment=NULL WHERE id=?',
+        (RunStatus.PENDING, json.dumps(rows), json.dumps(sm), json.dumps(dec), json.dumps(files), db.now(), user, user, rid),
     )
     db.audit(user, rid, 'NACH run sent for approval' if approval_on() else 'NACH files created', sm)
     _changed()
@@ -152,10 +152,26 @@ def file1_downloaded(rid: str, user: str) -> None:
     _changed()
 
 
+def file_downloaded(rid: str, user: str, label: str) -> None:
+    """Every download of File 1, 2, 3 or the original is logged with the person and time."""
+    if label.startswith('File 1'):
+        file1_downloaded(rid, user)
+    else:
+        db.audit(user, rid, 'NACH file downloaded', label)
+
+
+def owner(run: dict) -> str:
+    """The one person who may mark this run as uploaded: whoever sent it, unless Admin handed it over."""
+    return run.get('owner') or run.get('maker') or run.get('by_user') or ''
+
+
 def mark_uploaded(rid: str, user: str) -> None:
     run = get_run(rid)
     if run['status'] not in (RunStatus.APPROVED, RunStatus.DONE):
         raise NachError('Only an approved run can be marked as uploaded.')
+    who = owner(run)
+    if user != who:
+        raise NachError(f'Only {who}, who made this run, can mark it as uploaded. If they are away, Admin can hand the run over.')
     if not run.get('f1_dl'):
         raise NachError('Download File 1 first.')
     db.execute(
@@ -163,6 +179,46 @@ def mark_uploaded(rid: str, user: str) -> None:
     )
     db.audit(user, rid, 'Marked as uploaded to AllCloud', '')
     _changed()
+
+
+def hand_over(rid: str, to_user: str, admin: str, reason: str) -> None:
+    """Admin only (checked by the screen): give an unfinished run to another Operations user, e.g. the maker is on leave."""
+    run = get_run(rid)
+    if not run or run['status'] not in (RunStatus.REVIEW, RunStatus.PENDING, RunStatus.APPROVED, RunStatus.DONE):
+        raise NachError('Only an unfinished run can be handed over.')
+    if not (reason or '').strip():
+        raise NachError('Write the reason (e.g. on leave).')
+    u = db.one('SELECT username, role, active FROM users WHERE username=?', (to_user,))
+    if not u or not u['active'] or u['role'] not in ('Operations', 'Admin'):
+        raise NachError('Hand the run to an active Operations user.')
+    frm = owner(run)
+    if to_user == frm:
+        raise NachError(f'{to_user} already owns this run.')
+    if to_user == run.get('checker'):
+        raise NachError('The person who approved the run cannot also finish it.')
+    db.execute('UPDATE nach_runs SET owner=? WHERE id=?', (to_user, rid))
+    db.audit(admin, rid, 'NACH run handed over', f'from {frm} to {to_user}: {reason.strip()}')
+    _changed()
+
+
+def discard(rid: str, user: str, is_admin: bool, reason: str) -> None:
+    """Throw away a draft (e.g. the wrong file was uploaded). It stays in the history as Discarded."""
+    run = get_run(rid)
+    if not run or run['status'] != RunStatus.REVIEW:
+        raise NachError('Only a draft can be discarded.')
+    if not is_admin and user != owner(run):
+        raise NachError(f'Only {owner(run)}, who uploaded this draft, or Admin can discard it.')
+    if not (reason or '').strip():
+        raise NachError('Write why the draft is discarded.')
+    db.execute('UPDATE nach_runs SET status=?, closed_by=?, closed_at=? WHERE id=?', (RunStatus.DISCARDED, user, db.now(), rid))
+    db.audit(user, rid, 'NACH draft discarded', reason.strip())
+    _changed()
+
+
+def timeline(rid: str) -> list:
+    """Every logged step of one run, oldest first: who did it and when."""
+    return db.rows('SELECT at, username, action, detail FROM audit WHERE session_id=? ORDER BY at, rowid' if not db.PG
+                   else 'SELECT at, username, action, detail FROM audit WHERE session_id=? ORDER BY at', (rid,))
 
 
 def unmatched_count(rows: list) -> int:
