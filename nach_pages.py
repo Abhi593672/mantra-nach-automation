@@ -7,6 +7,7 @@ import streamlit as st
 
 import ui
 from engine import db, nach
+from engine.nach import archive
 
 MAKERS = ('Operations', 'Admin')
 CHECKERS = ('Checker', 'Admin')
@@ -390,23 +391,106 @@ def render(page, user, role, go):
             else:
                 st.info('No NACH activity recorded yet.')
         with tab_runs:
-            h = nach.history()
-            if not h:
-                st.info('No runs yet.'); return
-            df = pd.DataFrame(h)
-            df['Amount ₹'] = df['Amount ₹'].map(lambda v: _inr(v) if v != '' else '')
-            st.dataframe(df[['Run', 'Product', 'Uploaded', 'Maker', 'Checker', 'File', 'Paid (00)', 'To AllCloud', 'Amount ₹', 'LAN not found', 'Status']], hide_index=True, width='stretch')
-            ui.banner('LAN not found? Add the missing LANs on <b>LAN master</b>, then upload the <b>same</b> ICICI file again. '
-                      'A new run is created; rows already in an approved File 1 are excluded automatically.', 'none')
-            pick = st.selectbox('Open run', [x['Run'] for x in h])
-            run = nach.get_run(pick)
-            if run['files'] and run['status'] in ('APPROVED', 'DONE', 'UPLOADED', 'PENDING'):
-                st.session_state.nach_run = pick
-                if st.button('Open its files'):
-                    go('NACH · Output Files'); st.rerun()
-            logs = db.rows('SELECT at, username, action, detail FROM audit WHERE session_id=? ORDER BY at', (pick,))
-            st.markdown('**Activity for this run**')
-            if logs:
-                st.dataframe(pd.DataFrame(logs).rename(columns={'at': 'Time', 'username': 'User', 'action': 'Action', 'detail': 'Detail'}), hide_index=True, width='stretch')
-            else:
-                st.caption('No activity recorded for this run (the log may have been cleared after it was made).')
+            _history_runs(user)
+
+
+PERIODS = ['Today', 'Yesterday', 'This week', 'This month', 'Last month', 'Choose dates', 'All time']
+STATUS_FILTER = {'All': None, 'Draft': ['REVIEW'], 'Waiting for approval': ['PENDING'],
+                 'Approved, not in AllCloud yet': ['APPROVED', 'DONE'], 'Uploaded to AllCloud': ['UPLOADED']}
+
+
+def _period(choice):
+    """(from, to) dates for a quick period; None means no limit."""
+    from datetime import date, timedelta
+    today = date.today()
+    if choice == 'Today':
+        return today, today
+    if choice == 'Yesterday':
+        return today - timedelta(days=1), today - timedelta(days=1)
+    if choice == 'This week':
+        return today - timedelta(days=today.weekday()), today
+    if choice == 'This month':
+        return today.replace(day=1), today
+    if choice == 'Last month':
+        end = today.replace(day=1) - timedelta(days=1)
+        return end.replace(day=1), end
+    return None, None
+
+
+def _history_runs(user):
+    """Processing history: filter runs by date, product and status; download one run's files or all of them as a ZIP."""
+    from datetime import date
+    with st.container(border=True):
+        c1, c2, c3, c4 = st.columns([1.3, 0.8, 1.3, 1.2])
+        choice = c1.selectbox('Period', PERIODS, index=3, key='nh_period')
+        product = c2.selectbox('Product', ['All', 'SBL', 'SGL'], key='nh_product')
+        status = c3.selectbox('Status', list(STATUS_FILTER), key='nh_status')
+        q = c4.text_input('Search (run or file name)', key='nh_q')
+        d_from, d_to = _period(choice)
+        if choice == 'Choose dates':
+            a, b = st.columns(2)
+            d_from = a.date_input('From', value=date.today().replace(day=1), format='DD/MM/YYYY', key='nh_from')
+            d_to = b.date_input('To', value=date.today(), format='DD/MM/YYYY', key='nh_to')
+            if d_from > d_to:
+                st.error('"From" is after "To".'); return
+    runs = archive.find_runs(d_from, d_to, product, STATUS_FILTER[status], q)
+    span = 'all time' if not d_from else (d_from.strftime('%d-%m-%Y') if d_from == d_to else f"{d_from.strftime('%d-%m-%Y')} to {d_to.strftime('%d-%m-%Y')}")
+    if not runs:
+        st.info(f'No runs for {span} with these filters.'); return
+    t = archive.totals(runs)
+    ui.cards([('Runs', t['Runs'], span), ('Paid (Reason Code 00)', t['Paid rows (code 00)']),
+              ('Rows to AllCloud', t['Rows to AllCloud'], '', 'hi'), ('Amount to AllCloud', _inr(t['Amount to AllCloud (₹)']), '', 'hi'),
+              ('Paid, LAN not found', t['Paid, LAN not found'], '', 'warn' if t['Paid, LAN not found'] else '')])
+    st.dataframe(pd.DataFrame([{'Date': r['at'][:16], 'Run': r['id'], 'Product': r.get('product') or '', 'File': r['bank_file'],
+                                'Maker': r.get('maker') or r['by_user'], 'Checker': r.get('checker') or '',
+                                'Paid (00)': r['summary'].get('Paid rows (code 00)', ''), 'To AllCloud': r['summary'].get('Rows ready for AllCloud', ''),
+                                'Amount ₹': _inr(r['summary']['Amount ready for AllCloud (₹)']) if r['summary'].get('Amount ready for AllCloud (₹)') not in (None, '') else '',
+                                'LAN not found': r['summary'].get('Paid, LAN not found', ''),
+                                'Status': nach.STATUS_TEXT.get(r['status'], r['status'])} for r in runs]),
+                 hide_index=True, width='stretch', height=min(38 * (len(runs) + 1) + 4, 420))
+
+    # ---- all files of the filtered runs as one ZIP
+    with st.container(border=True):
+        st.markdown(f'**Download all files of these {len(runs)} run(s)**')
+        st.caption('One ZIP: a Summary sheet, one combined File 1 of the approved runs, and a folder per day and run with '
+                   'File 1 (approved runs only), File 2, File 3 and the original ICICI file.')
+        sig = (span, product, status, q, tuple(r['id'] + r['status'] for r in runs))
+        ready = st.session_state.get('nh_zip')
+        if ready and ready[0] == sig:
+            path, n = ready[1], ready[2]
+            with open(path, 'rb') as fh:
+                st.download_button(f'Download ZIP ({n} files)', fh.read(), os.path.basename(path), type='primary', width='stretch',
+                                   on_click=lambda: db.audit(user, '', 'NACH files downloaded (ZIP)', f'{span}: {len(runs)} runs, {n} files'))
+        elif st.button('Prepare the ZIP', width='stretch'):
+            with st.spinner('Collecting the files…'):
+                name = 'NACH_outputs_' + span.replace(' ', '_') + '.zip'
+                path, n = archive.build_zip(runs, os.path.join(tempfile.mkdtemp(), name))
+            st.session_state.nh_zip = (sig, path, n)
+            st.rerun()
+
+    # ---- one run
+    with st.container(border=True):
+        st.markdown('**One run**')
+        pick = st.selectbox('Run', [r['id'] for r in runs], key='nh_pick',
+                            format_func=lambda i: next(f"{i} · {r.get('product') or ''} · {r['at'][:16]} · {nach.STATUS_TEXT.get(r['status'], r['status'])}"
+                                                       for r in runs if r['id'] == i))
+        run = next(r for r in runs if r['id'] == pick)
+        files = archive.run_files(run)
+        if run['status'] not in nach.RunStatus.APPROVED_STATES:
+            st.caption('File 1 can be downloaded once this run is approved.')
+        if not files:
+            st.caption('No files for this run yet.')
+        for col, (label, path) in zip(st.columns(len(files) or 1), files, strict=False):
+            with col, open(path, 'rb') as fh:
+                st.download_button(label, fh.read(), os.path.basename(path), key='nh_' + label + pick, width='stretch',
+                                   type='primary' if label.startswith('File 1') else 'secondary',
+                                   on_click=lambda lb=label: db.audit(user, pick, 'NACH file downloaded from history', lb))
+        logs = db.rows('SELECT at, username, action, detail FROM audit WHERE session_id=? ORDER BY at', (pick,))
+        st.markdown('**Activity for this run**')
+        if logs:
+            st.dataframe(pd.DataFrame(logs).rename(columns={'at': 'Time', 'username': 'User', 'action': 'Action', 'detail': 'Detail'}),
+                         hide_index=True, width='stretch')
+        else:
+            st.caption('No activity recorded for this run (the log may have been cleared after it was made).')
+    ui.banner('LAN not found? Add the missing LANs on <b>LAN master</b>, then upload the <b>same</b> ICICI file again. '
+              'A new run is created; rows already in an approved File 1 are excluded automatically.', 'none')
