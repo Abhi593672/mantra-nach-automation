@@ -1,5 +1,7 @@
 """Mantra Capital look for the Collection Portal (Streamlit): colours, cards, pills, headers, step bar."""
-import base64, html, os
+import html
+import os
+
 import streamlit as st
 
 # Mantra Capital brand colours (Brand Guidelines, April 2024)
@@ -115,10 +117,10 @@ def banner(text, kind='info'):
 
 def progress_line(title, labels, reached):
     parts = []
-    for i, l in enumerate(labels):
+    for i, label in enumerate(labels):
         done = i < reached
         parts.append(f'<span class="st" style="color:{MONSOON if done else TEXT}"><span class="dot" style="background:{MONSOON if done else WARM_GREY};'
-                     f'color:{"#FFFFFF" if done else TEXT}">{"✓" if done else i + 1}</span>{esc(l)}</span>'
+                     f'color:{"#FFFFFF" if done else TEXT}">{"✓" if done else i + 1}</span>{esc(label)}</span>'
                      + (f'<span style="color:{TEXT}">→</span>' if i < len(labels) - 1 else ''))
     st.markdown(f'<div class="mc-steps"><b style="font-size:13px;margin-right:6px">{esc(title)}</b>' + ''.join(parts) + '</div>', unsafe_allow_html=True)
 
