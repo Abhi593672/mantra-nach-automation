@@ -20,7 +20,7 @@ CSS = """
 /* keep Streamlit's top bar (it holds the button that opens a closed menu) but make it invisible */
 header[data-testid="stHeader"] {background:transparent; height:3rem;}
 [data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapsedControl"] button {background:#006668 !important; color:#FFFFFF !important; border-radius:8px;}
-[data-testid="stExpandSidebarButton"] svg, [data-testid="stSidebarCollapsedControl"] svg {fill:#FFFFFF; color:#FFFFFF;}
+[data-testid="stExpandSidebarButton"] *, [data-testid="stSidebarCollapsedControl"] * {fill:#FFFFFF !important; color:#FFFFFF !important;}
 .block-container {padding-top:2.6rem; max-width:1240px;}
 section[data-testid="stSidebar"] {background:#006668;}
 section[data-testid="stSidebar"] * {color:#FFFFFF;}
