@@ -116,6 +116,7 @@ class _PgConn:
         import psycopg
         first = not self._used
         self._used = True
+        args = args or None   # no parameters: a literal % in the SQL (e.g. LIKE 'NR-%') is then allowed
         try:
             self._begin_if_write(sql)
             return self.c.execute(_pg_sql(sql), args)
