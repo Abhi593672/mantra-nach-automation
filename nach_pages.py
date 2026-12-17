@@ -351,7 +351,7 @@ def render(page, user, role, go):
         for i, (n, d) in enumerate(names):
             with st.container(border=True):
                 c1, c2 = st.columns([3, 1])
-                c1.markdown(f'**File {i + 1} · {n}**  \n<span style="color:#5A6E70;font-size:13px">{ui.esc(d)}</span>', unsafe_allow_html=True)
+                c1.markdown(f'**File {i + 1} · {n}**  \n<span style="color:#333333;font-size:13px">{ui.esc(d)}</span>', unsafe_allow_html=True)
                 with c2:
                     if i == 0 and not approved:
                         st.button('Needs approval', disabled=True, key='f1lock', width='stretch')
