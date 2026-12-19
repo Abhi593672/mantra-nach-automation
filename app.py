@@ -46,21 +46,23 @@ STATUS_ICON = {'OPEN': 'Open', 'LOCKED': 'Locked', 'MATCHING': 'Matching…', 'C
 # ------------------------------------------------------------------ navigation and access
 GROUPS = [
     ('Overview', [('home', 'Home')]),
-    ('ICICI NACH upload', [('NACH · Home', 'NACH home'), ('NACH · New Run', 'New run'), ('NACH · Approvals', 'Approvals'), ('NACH · Master Upload', 'LAN master')]),
+    ('ICICI NACH upload', [('NACH · Home', 'NACH home'), ('NACH · Runs', 'All runs'), ('NACH · New Run', 'New run'),
+                           ('NACH · Approvals', 'Approvals'), ('NACH · Master Upload', 'LAN master')]),
     ('UPI reconciliation', [('Daily Session', "Today's session"), ('WhatsApp Download', 'WhatsApp payments'), ('Downloaded Payments', 'Screenshots & OCR'),
                             ('Start Matching', 'Start matching'), ('Results', 'Results'), ('Reports', 'Output files'), ('Session History', 'Session history')]),
     ('Administration', [('Admin', 'Users, settings & log')]),
 ]
 ACCESS = {
-    'Accounts': {'home', 'NACH · Home', 'Daily Session', 'Results', 'Reports', 'Session History'},
-    'Operations': {'home', 'NACH · Home', 'NACH · New Run', 'NACH · Master Upload',
+    'Accounts': {'home', 'NACH · Home', 'NACH · Runs', 'NACH · Run', 'Daily Session', 'Results', 'Reports', 'Session History'},
+    'Operations': {'home', 'NACH · Home', 'NACH · Runs', 'NACH · Run', 'NACH · New Run', 'NACH · Master Upload',
                    'Daily Session', 'WhatsApp Download', 'Downloaded Payments', 'Start Matching', 'Results', 'Reports', 'Session History'},
-    'Checker': {'home', 'NACH · Home', 'NACH · Approvals', 'Results', 'Reports', 'Session History'},
+    'Checker': {'home', 'NACH · Home', 'NACH · Runs', 'NACH · Run', 'NACH · Approvals', 'Results', 'Reports', 'Session History'},
 }
 # pages of the earlier 7-screen NACH layout (saved sign-ins, old links) open their new place
-OLD_PAGES = {'NACH · Dashboard': 'NACH · Home', 'NACH · Output Files': 'NACH · Home', 'NACH · Processing History': 'NACH · Home',
+OLD_PAGES = {'NACH · Dashboard': 'NACH · Home', 'NACH · Output Files': 'NACH · Runs', 'NACH · Processing History': 'NACH · Runs',
              'NACH · ICICI File Upload': 'NACH · New Run', 'NACH · Review': 'NACH · New Run'}
 LABEL = {pid: lbl for _, items in GROUPS for pid, lbl in items}
+UPI_PAGES = {pid for title, items in GROUPS if title == 'UPI reconciliation' for pid, _ in items}
 UPI_SUB = {'Daily Session': 'Accounts uploads the bank statement; Operations uploads the AllCloud report.',
            'WhatsApp Download': 'Read the payment screenshots from the collection group for the chosen dates.',
            'Downloaded Payments': 'Each screenshot with its LAN, UTR, amount and status. Problems are highlighted.',
@@ -69,8 +71,15 @@ UPI_SUB = {'Daily Session': 'Accounts uploads the bank statement; Operations upl
            'Session History': 'Closed sessions stay read-only with their files and activity log.'}
 
 
+def upi_on():
+    """UPI reconciliation is hidden until Admin switches it on (Settings)."""
+    return db.get_setting('show_upi', 'off') == 'on'
+
+
 def can_view(role, pid):
     pid = OLD_PAGES.get(pid, pid)
+    if pid in UPI_PAGES and not upi_on():
+        return False
     return role == 'Admin' or pid in ACCESS.get(role, set())
 
 
@@ -83,7 +92,7 @@ def login_screen():
     left, gap, right = st.columns([1.1, 0.12, 1])
     with left:
         st.markdown(f'''<div class="mc-login-left"><div class="mc-logo">{ui.logo_html(40)}</div>
-<h1>Collection Portal</h1><p>ICICI NACH collection upload and UPI reconciliation, prepared for AllCloud with every step checked and recorded.</p>
+<h1>Collection Portal</h1><p>ICICI NACH collection upload{' and UPI reconciliation' if upi_on() else ''}, prepared for AllCloud with every step checked and recorded.</p>
 <div class="n"><span>1</span>Upload the ICICI file. The LAN is found automatically.</div>
 <div class="n"><span>2</span>Review, then a second person approves.</div>
 <div class="n"><span>3</span>Download the AllCloud file in the exact 17-column format.</div>
@@ -109,8 +118,14 @@ def login_screen():
                         st.session_state.pop('must_change'); st.session_state.pop('tmp_pw', None)
                         start_session(u, info)
             return
+        if st.session_state.get('forgot'):
+            forgot_password()
+            return
         st.subheader('Sign in')
         st.caption('Use the account created for you by Admin.')
+        note = st.session_state.pop('login_note', None)
+        if note:
+            st.success(note)
         with st.form('login'):
             u = st.text_input('Email ID', autocomplete='username', placeholder='name@company.com')
             p = st.text_input('Password', type='password', autocomplete='current-password')
@@ -123,13 +138,65 @@ def login_screen():
                     st.session_state.update(must_change=info['username'], tmp_pw=p, pending_login=info); st.rerun()
                 else:
                     start_session(info['username'], info)
-        st.caption(f'Forgot your password? Ask Admin to reset it. {db.MAX_FAILS} wrong attempts lock the account; '
+        if st.button('Forgot password?', type='tertiary'):
+            st.session_state.forgot = 'email'; st.rerun()
+        st.caption(f'{db.MAX_FAILS} wrong attempts lock the account (Forgot password unlocks it); '
                    f'you are signed out after {IDLE_MINUTES} minutes of no activity.')
         if not db.has_users():
             st.warning('No Admin account yet. IT must set FIRST_ADMIN_EMAIL and FIRST_ADMIN_PASSWORD in the hosting secrets '
                        '(see the README), then reload this page.')
         elif first_start():
             st.info('First start: sign in with the Admin email ID and the starting password your IT team set, then add the real users.')
+
+
+def forgot_password():
+    """Two steps: email ID -> a 6-digit code by email; code + new password. Same words whether or not the email ID exists."""
+    st.subheader('Forgot password')
+    if not mail.enabled():
+        st.info('Email is not set up yet, so codes cannot be sent. Ask Admin to reset your password.')
+    elif st.session_state.forgot == 'email':
+        st.caption('Type the email ID you sign in with. We will email you a 6-digit code.')
+        with st.form('forgot_email'):
+            e = st.text_input('Email ID', placeholder='name@company.com')
+            if st.form_submit_button('Send me a code', type='primary', width='stretch'):
+                e = (e or '').strip().lower()
+                user, code = db.start_reset(e)
+                if user:
+                    mail.send([e], 'Your password reset code', mail.page('Your password reset code', [
+                        f'Your code is <b style="font-size:22px;letter-spacing:4px">{code}</b>',
+                        f'It works once, for {db.RESET_MINUTES} minutes. Type it on the portal with your new password.',
+                        'If you did not ask for this, ignore this email: your password stays the same.']), user, '')
+                    db.audit(user, '', 'Password reset code sent', e)
+                else:
+                    db.audit(e or '?', '', 'Password reset asked, no code sent', code)
+                st.session_state.update(forgot='code', forgot_email=e); st.rerun()
+    else:
+        e = st.session_state.get('forgot_email', '')
+        st.success(f'If {e} has an account, a code is on its way. Check your inbox and the Spam folder. '
+                   f'It works for {db.RESET_MINUTES} minutes.')
+        with st.form('forgot_code'):
+            code = st.text_input('6-digit code', max_chars=6)
+            p1 = st.text_input('New password', type='password')
+            p2 = st.text_input('Type it again', type='password')
+            st.caption('At least 10 characters, with a capital letter, a number and a symbol.')
+            if st.form_submit_button('Set new password', type='primary', width='stretch'):
+                if p1 != p2:
+                    st.error('The two passwords are not the same.')
+                else:
+                    ok, res = db.finish_reset(e, code, p1)
+                    if ok:
+                        db.audit(res, '', 'Password reset with email code')
+                        for k in ('forgot', 'forgot_email'):
+                            st.session_state.pop(k, None)
+                        st.session_state.login_note = 'Password changed. Sign in with your new password.'
+                        st.rerun()
+                    st.error(res)
+        if st.button('Send a new code', type='tertiary'):
+            st.session_state.forgot = 'email'; st.rerun()
+    if st.button('Back to sign in', type='tertiary'):
+        for k in ('forgot', 'forgot_email'):
+            st.session_state.pop(k, None)
+        st.rerun()
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -312,7 +379,7 @@ if page == 'home' or page.startswith('NACH'):   # UPI screens are never refreshe
 
 # ------------------------------------------------------------------ home
 if page == 'home':
-    ui.header('Welcome', f"Hello, {st.session_state.get('name') or user}", 'Your work for today and both automations.')
+    ui.header('Welcome', f"Hello, {st.session_state.get('name') or user}", 'Your work for today.')
     todo = []
     if role in ('Checker', 'Admin'):
         for rid in nach.runs_with_status('PENDING'):
@@ -325,18 +392,15 @@ if page == 'home':
                 todo.append((f"NACH run {r['id']} is a draft" + (f' (sent back: "{r["comment"]}")' if r.get('comment') else '') +
                              '. Review it and send it for approval, or discard it.', 'NACH · New Run'))
             else:
-                todo.append((f"NACH run {r['id']} is approved. Download File 1, upload it into AllCloud, then mark it as uploaded.", 'NACH · Home'))
+                todo.append((f"NACH run {r['id']} is approved. Download File 1, upload it into AllCloud, then mark it as uploaded.", 'NACH · Run'))
     for i, (text, target) in enumerate(todo[:6]):
         c1, c2 = st.columns([5, 1])
         c1.markdown(f'<div class="mc-banner" style="background:#FFF4DB;color:#6B4500;margin:0"><b>Waiting for you:</b> {ui.esc(text)}</div>', unsafe_allow_html=True)
         if c2.button('Open', key=f'todo{i}', type='primary', width='stretch'):
             rid = text.split()[2]
-            if target == 'NACH · Home':
-                st.session_state.nh_pick_want = rid
-            else:
-                st.session_state.nach_run = rid
+            st.session_state['nach_open' if target == 'NACH · Run' else 'nach_run'] = rid
             go(target); st.rerun()
-    c1, c2 = st.columns(2)
+    c1, c2 = st.columns(2) if upi_on() else (st.container(), None)
     with c1.container(border=True):
         st.markdown('<div class="mc-kicker">Automation 1</div>', unsafe_allow_html=True)
         st.markdown('#### ICICI NACH Collection Upload')
@@ -344,6 +408,8 @@ if page == 'home':
         tgt = 'NACH · Home'
         if st.button('Open NACH upload', type='primary', key='h1'):
             go(tgt); st.rerun()
+    if c2 is None:
+        st.stop()
     with c2.container(border=True):
         st.markdown('<div class="mc-kicker">Automation 2</div>', unsafe_allow_html=True)
         st.markdown('#### UPI Collection Reconciliation')
@@ -639,7 +705,9 @@ elif page == 'Session History':
 
 elif page == 'Admin':
     ui.header('Administration', 'Users, settings & log', 'Manage users, NACH settings and see every action taken in the portal.')
-    t1, t2, t3, t4 = st.tabs(['Users', 'Settings', 'Activity log', 'Failed UPI runs'])
+    tabs = st.tabs(['Users', 'Settings', 'Activity log'] + (['Failed UPI runs'] if upi_on() else []))
+    t1, t2, t3 = tabs[:3]
+    t4 = tabs[3] if len(tabs) > 3 else None
     with t1:
         us = db.rows('SELECT username, email, full_name, role, active, must_change, failed, last_login, created_at FROM users ORDER BY full_name, username')
 
@@ -727,10 +795,18 @@ elif page == 'Admin':
             if new_ap != ap:
                 db.set_setting('nach_approval', 'on' if new_ap else 'off', user); st.rerun()
             st.markdown(f'Sign-in: lock after **{db.MAX_FAILS}** wrong attempts · sign out after **{IDLE_MINUTES}** minutes idle')
+            st.markdown('**UPI reconciliation (second automation)**')
+            up = upi_on()
+            new_up = st.toggle('Show UPI reconciliation in the menu and on Home', value=up)
+            st.caption('Off: the UPI pages are hidden from everyone. Nothing is deleted; switch it on again at any time.')
+            if new_up != up:
+                db.set_setting('show_upi', 'on' if new_up else 'off', user)
+                db.audit(user, '', 'UPI reconciliation shown' if new_up else 'UPI reconciliation hidden'); st.rerun()
             st.markdown('**Contacts and names**')
             with st.form('names'):
                 hc = st.text_input('Help contact shown in the menu (email or phone)', value=db.get_setting('help_contact', ''))
-                wg = st.text_input('WhatsApp collection group name (UPI)', value=db.get_setting('wa_group', ''))
+                wg = (st.text_input('WhatsApp collection group name (UPI)', value=db.get_setting('wa_group', '')) if upi_on()
+                      else db.get_setting('wa_group', ''))
                 if st.form_submit_button('Save'):
                     for k, v in (('help_contact', hc.strip()), ('wa_group', wg.strip())):
                         if v != db.get_setting(k, ''):
@@ -745,8 +821,9 @@ elif page == 'Admin':
                 ms = (time.time() - t0) / 3 * 1000
                 st.info(f'One trip to the database takes about **{ms:.0f} ms**. A screen needs 3 to 6 trips. '
                         + ('That is slow: the database is far from where the portal runs.' if ms > 150 else 'That is fine.'))
-        with st.expander('UPI configuration (config.json)'), open(os.path.join(ROOT, 'config.json')) as fh:
-            st.code(fh.read(), language='json')
+        if upi_on():
+            with st.expander('UPI configuration (config.json)'), open(os.path.join(ROOT, 'config.json')) as fh:
+                st.code(fh.read(), language='json')
     with t3:
         q = st.text_input('Search the log (user, action or detail)')
         logs = db.rows('SELECT at, username, session_id, action, detail FROM audit ORDER BY at DESC LIMIT 2000')
@@ -757,16 +834,17 @@ elif page == 'Admin':
         else:
             st.dataframe(pd.DataFrame(logs[:500]).rename(columns={'at': 'Time', 'username': 'User', 'session_id': 'Run / session', 'action': 'Action', 'detail': 'Detail'}),
                          hide_index=True, width='stretch')
-    with t4:
-        bad = db.rows("SELECT id, status, match_start, error FROM sessions WHERE status IN ('FAILED','LOCKED','MATCHING')")
-        if not bad:
-            st.success('No failed or stuck sessions.')
-        for b in bad:
-            st.error(f"{b['id']} · {b['status']} · started {b['match_start']}")
-            if b['error']:
-                st.code(b['error'][:1500])
-            if st.button(f"Restart {b['id']} with the same locked data", key='r' + b['id']):
-                try:
-                    service.restart(b['id'], user); st.success('Restarted and completed.'); st.rerun()
-                except Exception as e:
-                    st.error(str(e))
+    if t4 is not None:
+        with t4:
+            bad = db.rows("SELECT id, status, match_start, error FROM sessions WHERE status IN ('FAILED','LOCKED','MATCHING')")
+            if not bad:
+                st.success('No failed or stuck sessions.')
+            for b in bad:
+                st.error(f"{b['id']} · {b['status']} · started {b['match_start']}")
+                if b['error']:
+                    st.code(b['error'][:1500])
+                if st.button(f"Restart {b['id']} with the same locked data", key='r' + b['id']):
+                    try:
+                        service.restart(b['id'], user); st.success('Restarted and completed.'); st.rerun()
+                    except Exception as e:
+                        st.error(str(e))
