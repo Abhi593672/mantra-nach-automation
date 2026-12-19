@@ -10,7 +10,7 @@ import time
 from collections import defaultdict
 
 from .. import db
-from . import outputs
+from . import notify, outputs
 from .excel import find_col, read_table
 from .master import current_map
 from .matching import classify, in_file1, mark_duplicates, summary, unmatched
@@ -162,6 +162,8 @@ def generate(rid: str, decisions: dict, user: str):
     _changed()
     if not approval_on():
         approve(rid, APPROVAL_OFF_USER)
+    else:
+        notify.safely(notify.waiting_for_approval, run, user)
     return sm, files
 
 
@@ -187,6 +189,8 @@ def approve(rid: str, user: str) -> None:
     db.execute('UPDATE nach_runs SET status=?, checker=?, approved_at=? WHERE id=?', (RunStatus.APPROVED, user, db.now(), rid))
     db.audit(user, rid, 'NACH run approved', f'{len(f1)} rows for AllCloud')
     _changed()
+    if user != APPROVAL_OFF_USER:
+        notify.safely(notify.approved, run, owner(run), user)
 
 
 def send_back(rid: str, user: str, comment: str) -> None:
@@ -204,6 +208,7 @@ def send_back(rid: str, user: str, comment: str) -> None:
     )
     db.audit(user, rid, 'NACH run sent back', comment.strip())
     _changed()
+    notify.safely(notify.sent_back, run, owner(run), user, comment.strip())
 
 
 def file1_downloaded(rid: str, user: str) -> None:
@@ -259,6 +264,7 @@ def hand_over(rid: str, to_user: str, admin: str, reason: str) -> None:
     db.execute('UPDATE nach_runs SET owner=? WHERE id=?', (to_user, rid))
     db.audit(admin, rid, 'NACH run handed over', f'from {frm} to {to_user}: {reason.strip()}')
     _changed()
+    notify.safely(notify.handed_over, run, to_user, admin, reason.strip())
 
 
 def discard(rid: str, user: str, is_admin: bool, reason: str) -> None:

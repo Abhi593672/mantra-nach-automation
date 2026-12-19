@@ -14,7 +14,8 @@ import streamlit as st
 #   DATABASE_URL          postgresql://...   (none: a local SQLite file)
 #   FIRST_ADMIN_EMAIL     the first Admin's email ID      } used once, on an empty database;
 #   FIRST_ADMIN_PASSWORD  their starting password         } it must be changed at the first sign-in
-for _key in ('DATABASE_URL', 'FIRST_ADMIN_EMAIL', 'FIRST_ADMIN_PASSWORD'):
+#   BREVO_API_KEY, MAIL_FROM (optional MAIL_FROM_NAME)    email notices through Brevo (none: no emails)
+for _key in ('DATABASE_URL', 'FIRST_ADMIN_EMAIL', 'FIRST_ADMIN_PASSWORD', 'BREVO_API_KEY', 'MAIL_FROM', 'MAIL_FROM_NAME'):
     try:
         if _key in st.secrets and not os.environ.get(_key):
             os.environ[_key] = str(st.secrets[_key])
@@ -22,7 +23,7 @@ for _key in ('DATABASE_URL', 'FIRST_ADMIN_EMAIL', 'FIRST_ADMIN_PASSWORD'):
         pass  # no secrets file
 # engine reads DATABASE_URL when imported, so it comes after the secrets above
 import ui  # noqa: E402
-from engine import db, nach, service, whatsapp  # noqa: E402
+from engine import db, mail, nach, service, whatsapp  # noqa: E402
 
 st.set_page_config(page_title='Mantra Capital – Collection Portal', page_icon='💠', layout='wide')
 ui.setup()
@@ -365,6 +366,30 @@ def need_session():
     if not S:
         st.info("No session yet. Open **Today's session** to start one.")
         st.stop()
+
+
+def _email_settings(user):
+    """Admin: email notices through Brevo (key and sender live in the hosting secrets)."""
+    st.markdown('**Email notices**')
+    st.caption('Status: ' + mail.status_text())
+    st.caption('Sent automatically: Checkers when a run waits for approval · the maker when it is approved or sent back · '
+               'the new owner when Admin hands a run over. Every email is in the log.')
+    if mail.configured():
+        on = mail.switched_on()
+        new_on = st.toggle('Send email notices', value=on)
+        if new_on != on:
+            db.set_setting('email_on', 'on' if new_on else 'off', user); st.rerun()
+    with st.form('email_link'):
+        url = st.text_input('Portal link put in each email', value=mail.portal_url(), placeholder='https://mantra-nach-upi.streamlit.app/')
+        if st.form_submit_button('Save link') and url.strip() != mail.portal_url():
+            db.set_setting('portal_url', url.strip(), user); st.rerun()
+    me = (db.one('SELECT email FROM users WHERE username=?', (user,)) or {}).get('email') or ''
+    if mail.enabled() and me and st.button(f'Send a test email to {me}'):
+        ok, why = mail.send([me], 'Test email from the Collection Portal',
+                            mail.page('Email is working', ['This test was sent from <b>Admin → Settings</b>. '
+                                                           'Notices about NACH runs will arrive like this.'], 'Open the portal'),
+                            user, 'email test', wait=True)
+        (st.success if ok else st.error)(('Sent. Check your inbox (and the spam folder). ' if ok else 'Not sent. ') + why)
 
 
 def header(title, sub=''):
@@ -711,6 +736,7 @@ elif page == 'Admin':
                         if v != db.get_setting(k, ''):
                             db.set_setting(k, v, user)
                     st.rerun()
+            _email_settings(user)
             st.markdown('Database: **' + ('PostgreSQL' if db.PG else 'Local file (SQLite)') + '**')
             if st.button('Check database speed'):
                 t0 = time.time()

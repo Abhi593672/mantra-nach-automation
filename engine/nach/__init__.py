@@ -9,6 +9,7 @@ Modules
   outputs   section 5 File 1, File 2, File 3
   runs      the run life cycle: upload & check, send for approval, approve / send back, mark as uploaded
   archive   runs by date, their files and the ZIP of a period
+  notify    who gets which email when a run changes hands (sending is in engine/mail.py)
   lookup    find a transaction by LAN, Transaction ID, Reference ID, name or collection date
 
 Screens use this package as `from engine import nach` and call the names re-exported below.
