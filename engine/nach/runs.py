@@ -14,7 +14,7 @@ from . import notify, outputs
 from .excel import find_col, read_table
 from .master import current_map
 from .matching import classify, in_file1, mark_duplicates, summary, unmatched
-from .rules import BANK_COLS, PRODUCTS, STATUS_TEXT, TEXT_COLS, NachError, RunStatus, approval_on, product_from_name
+from .rules import BANK_COLS, PRODUCTS, STATUS_TEXT, TEXT_COLS, AlreadyDone, NachError, RunStatus, approval_on, product_from_name
 from .store import collection_span, folder, init, next_id
 
 APPROVAL_OFF_USER = '(approval off)'
@@ -50,9 +50,9 @@ def _open_run_with_same_file(fp: str):
     return db.one("SELECT id, status, by_user, at FROM nach_runs WHERE fingerprint=? AND status IN ('REVIEW','PENDING') ORDER BY at DESC", (fp,))
 
 
-def _nothing_new(rows: list) -> str | None:
-    """Why this upload brings nothing new for AllCloud, or None. True when collected rows exist but every one
-    that could go to File 1 is already in an approved File 1 (the same file uploaded again)."""
+def _nothing_new(rows: list) -> tuple | None:
+    """(message, earlier run id) when this upload brings nothing new for AllCloud, else None. True when collected rows
+    exist but every one that could go to File 1 is already in an approved File 1 (the same file uploaded again)."""
     if any(in_file1(r) for r in rows):
         return None
     already = [r for r in rows if r['ok_for_file1'] and 'Already in File 1' in r['dup_reason']]
@@ -60,10 +60,11 @@ def _nothing_new(rows: list) -> str | None:
         return None
     runs = sorted({x.strip() for r in already for x in r['dup_reason'].split('Already in File 1 of run')[-1].split(',')})
     waiting = len([r for r in rows if r['success'] and not r['ok_for_file1']])
-    msg = f'Nothing new in this file: its {len(already)} collected rows are already in AllCloud (run {", ".join(runs)}).'
+    msg = (f'This file was already done: its {len(already)} collected rows are in run {", ".join(runs)}. '
+           'Nothing new to send to AllCloud, so no new run was made.')
     if waiting:
-        msg += f' {waiting} collected row(s) still have no LAN: add them on LAN master first, then upload the file again.'
-    return msg
+        msg += f' {waiting} collected row(s) still have no LAN: add them on LAN master, then upload the file again.'
+    return msg, runs[-1]
 
 
 def _keep_original(raw, idx: dict, v: dict) -> list:
@@ -86,8 +87,8 @@ def analyse(path: str, original_name: str, user: str, product: str = '') -> str:
     fp = fingerprint(path)
     same = _open_run_with_same_file(fp)
     if same:
-        raise NachError(f"This same file is already run {same['id']} ({STATUS_TEXT.get(same['status'])}, uploaded by "
-                        f"{same['by_user']} at {same['at'][:16]}). Open that run instead of uploading again.")
+        raise AlreadyDone(f"This same file is already run {same['id']} ({STATUS_TEXT.get(same['status'])}, uploaded by "
+                          f"{same['by_user']} on {same['at'][8:10]}-{same['at'][5:7]}-{same['at'][:4]}). No new run was made.", same['id'])
     headers, rows, raws = read_table(path)
     raws = raws or [None] * len(rows)
     idx = {c: find_col(headers, c) for c in BANK_COLS}
@@ -105,7 +106,7 @@ def analyse(path: str, original_name: str, user: str, product: str = '') -> str:
     mark_duplicates(out, earlier)
     why = _nothing_new(out)
     if why:
-        raise NachError(why)
+        raise AlreadyDone(*why)
     first, last = collection_span(out)
     rid = next_id('NR', 'nach_runs')
     dst = os.path.join(folder('runs', rid), os.path.basename(original_name))
@@ -149,7 +150,7 @@ def generate(rid: str, decisions: dict, user: str):
     if not any(in_file1(r) for r in rows):
         raise NachError('Nothing to send: File 1 would be empty (no collected row with a LAN is left). '
                         'Fix the rows on LAN master and upload again, or discard this draft.')
-    files = outputs.write_all(rows, folder('runs', rid), rid)
+    files = outputs.write_all(rows, folder('runs', rid), rid, run.get('product') or '', _coll_for_name(run))
     for p in files:
         db.store_file(p)
     sm = summary(rows)
@@ -209,6 +210,31 @@ def send_back(rid: str, user: str, comment: str) -> None:
     db.audit(user, rid, 'NACH run sent back', comment.strip())
     _changed()
     notify.safely(notify.sent_back, run, owner(run), user, comment.strip())
+
+
+def reject(rid: str, user: str, reason: str) -> None:
+    """Checker step: close the run for good (wrong file, wrong date...). Nothing goes to AllCloud; the same file
+    may be uploaded again as a new run. Send back is for fixes, reject is for runs that must not go ahead."""
+    run = get_run(rid)
+    if run['status'] != RunStatus.PENDING:
+        raise NachError('Only a run waiting for approval can be rejected.')
+    if user == (run.get('maker') or run['by_user']):
+        raise NachError('You sent this run, so you cannot reject it. Discard it from New run instead.')
+    if not (reason or '').strip():
+        raise NachError('Write the reason for rejecting, so Operations knows what was wrong.')
+    db.execute('UPDATE nach_runs SET status=?, comment=?, checker=?, closed_by=?, closed_at=? WHERE id=?',
+               (RunStatus.REJECTED, reason.strip(), user, user, db.now(), rid))
+    db.audit(user, rid, 'NACH run rejected', reason.strip())
+    _changed()
+    notify.safely(notify.rejected, run, owner(run), user, reason.strip())
+
+
+def _coll_for_name(run: dict) -> str:
+    """Collection date(s) for file names: 10-11-2026, or 01-11-2026_to_05-11-2026."""
+    def dmy(d):
+        return f'{d[8:10]}-{d[5:7]}-{d[:4]}' if len(d or '') >= 10 else ''
+    a, b = dmy(run.get('coll_from')), dmy(run.get('coll_to'))
+    return a if a == b or not b else f'{a}_to_{b}'
 
 
 def file1_downloaded(rid: str, user: str) -> None:

@@ -109,11 +109,29 @@ def file3_unmatched(rows: list, path: str) -> str:
     return path
 
 
-def write_all(rows: list, folder: str, rid: str) -> list:
+def file_names(rid: str, product: str = '', coll: str = '', at: datetime | None = None) -> list:
+    """The three output names: product, collection date, what the file is, when it was made.
+    e.g. NACH-SBL_10-11-2026_AllCloud-Upload_19-12-2026_2041.xlsx. The run ID is kept inside each file (its title)."""
+    head = f"NACH-{product or 'NA'}_{(coll or 'no-date').replace(' ', '')}"
+    stamp = (at or datetime.now()).strftime('%d-%m-%Y_%H%M')
+    return [f'{head}_{kind}_{stamp}.xlsx' for kind in ('AllCloud-Upload', 'ICICI-with-LAN', 'Unmatched-UMRN')]
+
+
+def _tag(path: str, rid: str, what: str) -> str:
+    """Write the run ID into the file's properties (File 1 keeps exactly the AllCloud sheet and columns)."""
+    wb = load_workbook(path)
+    wb.properties.title = f'{rid} · {what}'
+    wb.properties.subject = rid
+    wb.save(path)
+    return path
+
+
+def write_all(rows: list, folder: str, rid: str, product: str = '', coll: str = '') -> list:
+    n1, n2, n3 = file_names(rid, product, coll)
     return [
-        file1_allcloud(rows, os.path.join(folder, f'File1_AllCloud_Collection_Upload_{rid}.xlsx')),
-        file2_with_lan(rows, os.path.join(folder, f'File2_ICICI_Collection_with_LAN_{rid}.xlsx')),
-        file3_unmatched(rows, os.path.join(folder, f'File3_Unmatched_UMRN_Report_{rid}.xlsx')),
+        _tag(file1_allcloud(rows, os.path.join(folder, n1)), rid, 'File 1 · AllCloud upload'),
+        _tag(file2_with_lan(rows, os.path.join(folder, n2)), rid, 'File 2 · ICICI with LAN'),
+        _tag(file3_unmatched(rows, os.path.join(folder, n3)), rid, 'File 3 · Unmatched UMRN'),
     ]
 
 

@@ -3,6 +3,7 @@
   sent for approval  -> every active Checker and Admin except the person who sent it
   approved           -> the run's owner (download File 1, upload into AllCloud, mark as uploaded)
   sent back          -> the run's owner, with the Checker's comment
+  rejected           -> the run's owner, with the reason
   handed over        -> the new owner
 """
 
@@ -41,6 +42,15 @@ def sent_back(run: dict, owner: str, checker: str, comment: str) -> None:
         f'<b>{escape(checker)}</b> sent <b>{escape(label)}</b> back with this comment:',
         f'<i>{escape(comment)}</i>',
         'Open <b>New run</b> to fix it and send it again.',
+    ], 'Open the portal'), checker, run['id'])
+
+
+def rejected(run: dict, owner: str, checker: str, reason: str) -> None:
+    label = _name(run)
+    mail.send(mail.emails_of(usernames=(owner,)), f'Rejected: {label}', mail.page('Your NACH run was rejected', [
+        f'<b>{escape(checker)}</b> rejected <b>{escape(label)}</b>. Reason:',
+        f'<i>{escape(reason)}</i>',
+        'Nothing from this run goes to AllCloud. If the file needs to be run again, upload the correct file on <b>New run</b>.',
     ], 'Open the portal'), checker, run['id'])
 
 

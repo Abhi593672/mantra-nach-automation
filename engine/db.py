@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS audit(at TEXT, username TEXT, session_id TEXT, action
 CREATE TABLE IF NOT EXISTS stored_files(path TEXT PRIMARY KEY, data BLOB, at TEXT);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT, by_user TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS login_keys(key_hash TEXT PRIMARY KEY, username TEXT, created REAL, last_seen REAL, page TEXT);
+CREATE TABLE IF NOT EXISTS reset_codes(username TEXT, code_hash TEXT, created REAL, tries INTEGER DEFAULT 0, used INTEGER DEFAULT 0);
 """
 DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
 PG = DATABASE_URL.startswith(('postgres://', 'postgresql://'))
@@ -387,6 +388,55 @@ def end_login(key):
 
 def end_user_logins(username):
     execute('DELETE FROM login_keys WHERE username=?', (username,))
+
+# ---- "forgot password": a 6-digit code sent to the person's email ID. Only a hash of the code is stored.
+RESET_MINUTES = 15
+RESET_TRIES = 5          # wrong codes before that code stops working
+RESET_PER_HOUR = 3       # codes one person can ask for in an hour
+
+
+def start_reset(email):
+    """A new code for the active account with this email ID: (username, code), or (None, reason) when no code is made.
+    The screen shows the same words either way, so it cannot be used to find out which email IDs have an account."""
+    init()
+    e = (email or '').strip().lower()
+    u = one('SELECT username, active FROM users WHERE lower(email)=?', (e,)) if valid_email(e) else None
+    if not u or not u['active']:
+        return None, 'no active account with this email ID'
+    t = time.time()
+    recent = one('SELECT COUNT(*) n FROM reset_codes WHERE username=? AND created > ?', (u['username'], t - 3600))
+    if recent and recent['n'] >= RESET_PER_HOUR:
+        return None, f'more than {RESET_PER_HOUR} codes asked in an hour'
+    code = f'{secrets.randbelow(1_000_000):06d}'
+    with conn() as c:
+        c.execute('UPDATE reset_codes SET used=1 WHERE username=? AND used=0', (u['username'],))   # only the newest code works
+        c.execute('INSERT INTO reset_codes(username, code_hash, created, tries, used) VALUES(?,?,?,0,0)',
+                  (u['username'], _key_hash(u['username'] + ':' + code), t))
+    return u['username'], code
+
+
+def finish_reset(email, code, new_pw):
+    """Check the code and set the new password. Returns (True, username) or (False, message for the screen).
+    A good code also unlocks the account and signs the person out everywhere."""
+    init()
+    e = (email or '').strip().lower()
+    u = one('SELECT username, active FROM users WHERE lower(email)=?', (e,)) if valid_email(e) else None
+    bad = (False, 'The code is wrong or has expired. Ask for a new code.')
+    if not u or not u['active']:
+        return bad
+    r = one('SELECT * FROM reset_codes WHERE username=? AND used=0 ORDER BY created DESC', (u['username'],))
+    if not r or time.time() - r['created'] > RESET_MINUTES * 60 or r['tries'] >= RESET_TRIES:
+        return bad
+    if not secrets.compare_digest(r['code_hash'], _key_hash(u['username'] + ':' + (code or '').strip())):
+        execute('UPDATE reset_codes SET tries=tries+1 WHERE username=? AND created=?', (u['username'], r['created']))
+        return bad
+    prob = password_problem(new_pw)
+    if prob:
+        return False, prob
+    execute('UPDATE reset_codes SET used=1 WHERE username=?', (u['username'],))
+    set_password(u['username'], new_pw, must_change=0)      # also clears the wrong-password lock
+    return True, u['username']
+
 
 def audit(user, session_id, action, detail=''):
     with conn() as c:

@@ -123,6 +123,7 @@ class RunStatus:
     DONE = 'DONE'  # older name of APPROVED (kept for old runs)
     UPLOADED = 'UPLOADED'  # marked as uploaded to AllCloud
     DISCARDED = 'DISCARDED'  # a draft thrown away by its maker or Admin (kept for the record)
+    REJECTED = 'REJECTED'  # closed for good by the Checker; the file may be uploaded again as a new run
 
     APPROVED_STATES = (APPROVED, DONE, UPLOADED)
 
@@ -134,11 +135,20 @@ STATUS_TEXT = {
     RunStatus.DONE: 'Approved',
     RunStatus.UPLOADED: 'Uploaded to AllCloud',
     RunStatus.DISCARDED: 'Discarded',
+    RunStatus.REJECTED: 'Rejected',
 }
 
 
 class NachError(Exception):
     """A problem the user must fix (shown on screen as it is)."""
+
+
+class AlreadyDone(NachError):
+    """The uploaded file was already handled in an earlier run: the screen offers to open that run."""
+
+    def __init__(self, msg: str, run_id: str):
+        super().__init__(msg)
+        self.run_id = run_id
 
 
 class NeedColumns(Exception):
