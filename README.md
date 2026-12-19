@@ -9,7 +9,12 @@
    (**Accounts**, **Operations**, **Checker** or **Admin**). Share the starting password with the person yourself;
    they sign in with their email ID and must choose their own password at first sign-in.
    Older accounts made with a username keep working; give them an email ID under **Change a member**.
-4. Security built in: 5 wrong passwords lock an account (Admin resets it), 20 minutes idle signs out, every action is in the activity log.
+4. **Email notices (optional):** set **BREVO_API_KEY** and **MAIL_FROM** in the hosting secrets (Streamlit Cloud: App settings → Secrets;
+   AWS: Secrets Manager / environment variables; the app reads the same names either way). In *Users, settings & log* → Settings → **Email notices**,
+   put the portal link and click **Send a test email**. Checkers get "waiting for approval"; the maker gets "approved" / "sent back"; a new owner gets
+   "handed to you". Admin can switch emails off; every email is in the log; a missing key or a Brevo error never stops the portal.
+   For good delivery, the sender's domain (e.g. mantracapital.in) is authenticated in Brevo → Senders, Domains → Domains (DNS records added by IT).
+5. Security built in: 5 wrong passwords lock an account (Admin resets it), 20 minutes idle signs out, every action is in the activity log.
 
 **NACH flow (4 screens):** *LAN master* → *New run*: upload the ICICI file(s) (SBL, SGL or both) → check → **Send for approval** →
 *Approvals*: a Checker sees the full File 1 and **Approves** (the maker cannot) → *NACH home*: the maker downloads File 1, uploads it into AllCloud and
@@ -232,7 +237,7 @@ The app keeps its data in **one database chosen by one setting**, `DATABASE_URL`
 | Where | Setting |
 |---|---|
 | One PC (testing) | leave it out → local file `data/recon.db` |
-| Supabase / AWS RDS / office PostgreSQL | `DATABASE_URL = "postgresql://user:password@host:5432/postgres"` |
+| Supabase / AWS RDS / office PostgreSQL | `DATABASE_URL` = the database connection link (format in `.streamlit/secrets.toml.example`) |
 
 Tables are created automatically on first start. Output files are also saved in the database, so a cloud restart loses nothing.
 Moving to another PostgreSQL later: back up and restore (`pg_dump` / `pg_restore`), then change `DATABASE_URL`.
