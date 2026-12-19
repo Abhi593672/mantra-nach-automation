@@ -37,8 +37,9 @@ def test_same_file_twice_while_the_first_is_still_open_is_stopped(tmp_path):
     nach.master_add(master_file(tmp_path, MASTER), 'm.xlsx', 'ops')
     path = _sbl(tmp_path)
     rid = nach.analyse(path, 'NACH-SBL COLLECTION.xlsx', 'ops')
-    with pytest.raises(NachError, match=f'This same file is already run {rid}'):
+    with pytest.raises(nach.AlreadyDone, match=f'This same file is already run {rid}') as e:
         nach.analyse(path, 'renamed copy.xlsx', 'sanskar', product='SBL')
+    assert e.value.run_id == rid
 
 
 def test_same_file_after_it_is_in_allcloud_says_nothing_new(tmp_path):
@@ -47,8 +48,9 @@ def test_same_file_after_it_is_in_allcloud_says_nothing_new(tmp_path):
     rid = nach.analyse(path, 'NACH-SBL COLLECTION.xlsx', 'ops')
     nach.generate(rid, {}, 'ops')
     nach.approve(rid, 'chk')
-    with pytest.raises(NachError, match=f'Nothing new in this file.*{rid}.*1 collected row.*no LAN'):
+    with pytest.raises(nach.AlreadyDone, match=f'already done.*{rid}.*1 collected row.*no LAN') as e:
         nach.analyse(path, 'NACH-SBL COLLECTION.xlsx', 'ops')
+    assert e.value.run_id == rid                                  # the screen offers "Open that run"
     nach.master_add(master_file(tmp_path, [('MCL3', 'NOPE')], 'm2.xlsx'), 'm2.xlsx', 'ops')
     rid2 = nach.analyse(path, 'NACH-SBL COLLECTION.xlsx', 'ops')     # the LAN was added: the fix run is allowed
     assert nach.summary(nach.get_run(rid2)['rows'])['Rows ready for AllCloud'] == 1

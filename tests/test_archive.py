@@ -53,8 +53,8 @@ def test_zip_has_summary_combined_file1_and_a_folder_per_run(tmp_path):
     names = zipfile.ZipFile(path).namelist()
     day = '2026-11-10'                                   # folders are named by collection date
     assert 'Summary.xlsx' in names and 'Combined_File1_AllCloud_Upload.xlsx' in names
-    assert any(x.startswith(f'{day}/{sbl} (SBL)/File1_') for x in names)
-    assert not any(x.startswith(f'{day}/{sgl} (SGL)/File1_') for x in names)          # not approved yet
+    assert any(x.startswith(f'{day}/{sbl} (SBL)/NACH-SBL_10-11-2026_AllCloud-Upload_') for x in names)
+    assert not any(x.startswith(f'{day}/{sgl} (SGL)/NACH-SGL_10-11-2026_AllCloud-Upload_') for x in names)  # not approved
     assert any(x.startswith(f'{day}/{sgl} (SGL)/Original_') for x in names)
     assert n == len(names) == 2 + 4 + 3
     zipfile.ZipFile(path).extract('Combined_File1_AllCloud_Upload.xlsx', tmp_path / 'x')

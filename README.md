@@ -16,10 +16,15 @@
    For good delivery, the sender's domain (e.g. mantracapital.in) is authenticated in Brevo → Senders, Domains → Domains (DNS records added by IT).
 5. Security built in: 5 wrong passwords lock an account (Admin resets it), 20 minutes idle signs out, every action is in the activity log.
 
-**NACH flow (4 screens):** *LAN master* → *New run*: upload the ICICI file(s) (SBL, SGL or both) → check → **Send for approval** →
-*Approvals*: a Checker sees the full File 1 and **Approves** (the maker cannot) → *NACH home*: the maker downloads File 1, uploads it into AllCloud and
-**Marks it as uploaded** (only the maker can; Admin can hand a run over). Every run is named by product and collection date, e.g.
-**SBL · Collection 10-11-2026 · 217 rows**.
+**NACH flow:** *LAN master* → *New run*: upload the ICICI file(s) (SBL, SGL or both) → check → **Send for approval** →
+*Approvals*: a Checker sees the full File 1 and **Approves**, **Sends back** (to fix) or **Rejects** (closed for good; the maker cannot decide) →
+*Run details*: the maker downloads File 1, uploads it into AllCloud and **Marks it as uploaded** (only the maker can; Admin can hand a run over).
+*All runs* lists every run (click a row to open it, with every file to download). A file already done shows a notice with **Open that run**.
+Runs are named by product and collection date, e.g. **SBL · Collection 10-11-2026 · 217 rows**; output files are named
+`NACH-SBL_10-11-2026_AllCloud-Upload_19-12-2026_2041.xlsx` (product, collection date, file, made on), with the run ID inside the file.
+
+**Forgot password:** on the sign-in page, a 6-digit code is emailed (needs email set up); it works once for 15 minutes and also unlocks the account.
+**UPI reconciliation** is hidden until Admin switches it on (Settings).
 
 One web app with two systems (pick in the sidebar):
 

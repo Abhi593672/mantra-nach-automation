@@ -108,3 +108,53 @@ def test_stay_signed_in_key_stops_working():
     k5 = db.new_login('chk@m.in')
     db.set_active('chk@m.in', False)                     # disabled member
     assert db.resume_login(k5, 1200, 8 * 3600) is None
+
+
+# ------------------------------------------------------------------ forgot password (code by email)
+def _person(email='meera@example.com'):
+    db.init()
+    db.add_user('meera', 'Old-Pass@123', 'Operations', full_name='Meera', must_change=0, email=email)
+
+
+def test_forgot_password_code_sets_a_new_password_and_unlocks():
+    _person()
+    for _ in range(db.MAX_FAILS):
+        db.login('meera@example.com', 'wrong')
+    assert not db.login('meera@example.com', 'Old-Pass@123')[0]                  # locked
+    user, code = db.start_reset('MEERA@example.com ')
+    assert user == 'meera' and len(code) == 6 and code.isdigit()
+    assert db.finish_reset('meera@example.com', code, 'short')[0] is False      # password rules still apply
+    ok, who = db.finish_reset('meera@example.com', code, 'New-Pass@2026')
+    assert ok and who == 'meera'
+    assert db.login('meera@example.com', 'New-Pass@2026')[0]                     # unlocked, new password works
+    assert db.finish_reset('meera@example.com', code, 'Other-Pass@2026')[0] is False   # a code works once
+
+
+def test_wrong_old_or_unknown_codes_are_refused():
+    _person()
+    assert db.start_reset('nobody@example.com')[0] is None
+    _, old = db.start_reset('meera@example.com')
+    _, new = db.start_reset('meera@example.com')
+    wrong = next(c for c in ('000000', '111111', '222222') if c not in (old, new))
+    if old != new:                                                                  # (one in a million they match)
+        assert db.finish_reset('meera@example.com', old, 'New-Pass@2026')[0] is False   # only the newest code works
+    for _ in range(db.RESET_TRIES):
+        db.finish_reset('meera@example.com', wrong, 'New-Pass@2026')
+    assert db.finish_reset('meera@example.com', new, 'New-Pass@2026')[0] is False   # too many wrong tries
+
+
+def test_expired_code_and_too_many_requests(monkeypatch):
+    _person()
+    _, code = db.start_reset('meera@example.com')
+    real = db.time.time
+    monkeypatch.setattr(db.time, 'time', lambda: real() + db.RESET_MINUTES * 60 + 1)
+    assert db.finish_reset('meera@example.com', code, 'New-Pass@2026')[0] is False
+    monkeypatch.setattr(db.time, 'time', real)
+    db.start_reset('meera@example.com'); db.start_reset('meera@example.com')
+    assert db.start_reset('meera@example.com')[0] is None                         # 3 an hour at most
+
+
+def test_disabled_account_gets_no_code():
+    _person()
+    db.set_active('meera', False)
+    assert db.start_reset('meera@example.com')[0] is None
