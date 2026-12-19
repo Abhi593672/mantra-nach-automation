@@ -1,4 +1,4 @@
-"""Approvals: the Checker sees the full File 1, and every other file, before approving or sending back."""
+"""Approvals: the Checker sees the full File 1, and every other file, before approving, sending back or rejecting."""
 import os
 import tempfile
 
@@ -34,7 +34,15 @@ def render(user, role, go):
     _file1(run, user)
     _decisions(run)
     _other_files(run, user)
-    _decide(run, user)
+    decide(run, user)
+
+
+def check_copy(run, user):
+    """Download of File 1 marked NOT APPROVED, for checking before approval."""
+    files = run.get('files') or []
+    if files:
+        copy = outputs.file1_for_checking(db.fetch_file(files[0]), os.path.join(tempfile.mkdtemp(), 'NOT-APPROVED_' + os.path.basename(files[0])))
+        download(copy, 'Download File 1 to check (marked NOT APPROVED)', 'ap_f1_' + run['id'], run['id'], user)
 
 
 def _file1(run, user):
@@ -45,10 +53,7 @@ def _file1(run, user):
         st.markdown(f'**File 1 for AllCloud · {len(df)} rows · {inr(total)}**')
         st.caption('Exactly what Operations will upload into AllCloud after your approval.')
         searchable_table(df, key='ap_f1_q_' + rid, placeholder='Search File 1 by LAN, amount or date')
-        files = run.get('files') or []
-        if files:
-            copy = outputs.file1_for_checking(db.fetch_file(files[0]), os.path.join(tempfile.mkdtemp(), f'NOT_APPROVED_File1_{rid}.xlsx'))
-            download(copy, 'Download File 1 to check (marked NOT APPROVED)', 'ap_f1_' + rid, rid, user)
+        check_copy(run, user)
 
 
 def _decisions(run):
@@ -73,24 +78,33 @@ def _other_files(run, user):
         download(run.get('stored'), 'Original ICICI file', 'ap0_' + rid, rid, user)
 
 
-def _decide(run, user):
+def decide(run, user):
+    """Approve, send back (to fix and resend) or reject (closed for good). Used on Approvals and on the run's page."""
     rid = run['id']
+    if user == (run.get('maker') or run['by_user']):
+        st.caption('You sent this run, so another Checker or Admin must approve or reject it.')
+        return
     with st.container(border=True):
-        comment = st.text_input('Comment (needed when sending back)', key='ap_c_' + rid)
-        a, b = st.columns(2)
+        st.markdown('**Your decision**')
+        comment = st.text_input('Comment (needed to send back or reject)', key='ap_c_' + rid)
+        a, b, c = st.columns(3)
         if a.button('Approve', type='primary', width='stretch', key='ap_ok_' + rid):
-            try:
-                nach.approve(rid, user)
-                flash(f"<b>{ui.esc(nach.run_label(run))}</b> approved. {ui.esc(who(nach.owner(run)))} can now download File 1 "
-                      'and upload it into AllCloud.')
-                st.rerun()
-            except nach.NachError as e:
-                st.error(str(e))
-        if b.button('Send back to Operations', width='stretch', key='ap_back_' + rid):
-            try:
-                nach.send_back(rid, user, comment)
-                flash(f"<b>{ui.esc(nach.run_label(run))}</b> sent back to Operations with your comment.", 'warn')
-                st.rerun()
-            except nach.NachError as e:
-                st.error(str(e))
-        st.caption('The person who sent a run cannot approve it.')
+            _act(lambda: nach.approve(rid, user), f"<b>{ui.esc(nach.run_label(run))}</b> approved. {ui.esc(who(nach.owner(run)))} "
+                 'can now download File 1 and upload it into AllCloud.')
+        if b.button('Send back to fix', width='stretch', key='ap_back_' + rid):
+            _act(lambda: nach.send_back(rid, user, comment),
+                 f"<b>{ui.esc(nach.run_label(run))}</b> sent back to Operations with your comment.", 'warn')
+        if c.button('Reject', width='stretch', key='ap_rej_' + rid):
+            _act(lambda: nach.reject(rid, user, comment),
+                 f"<b>{ui.esc(nach.run_label(run))}</b> rejected. Nothing from it goes to AllCloud.", 'bad')
+        st.caption('Send back: Operations fixes this run and sends it again. Reject: the run is closed for good '
+                   '(for example the wrong file); the correct file is uploaded as a new run.')
+
+
+def _act(fn, done_text, kind='good'):
+    try:
+        fn()
+        flash(done_text, kind)
+        st.rerun()
+    except nach.NachError as e:
+        st.error(str(e))

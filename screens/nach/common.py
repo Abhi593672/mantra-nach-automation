@@ -11,7 +11,9 @@ from engine import db, nach
 
 MAKERS = ('Operations', 'Admin')
 CHECKERS = ('Checker', 'Admin')
-STATUS_KIND = {'REVIEW': 'info', 'PENDING': 'warn', 'APPROVED': 'good', 'DONE': 'good', 'UPLOADED': 'good', 'DISCARDED': 'none'}
+STATUS_KIND = {'REVIEW': 'info', 'PENDING': 'warn', 'APPROVED': 'good', 'DONE': 'good', 'UPLOADED': 'good', 'DISCARDED': 'none',
+               'REJECTED': 'bad'}
+RUN_PAGE = 'NACH · Run'
 
 
 def when(at):
@@ -108,3 +110,11 @@ def file1_frame(run):
     if 'Received Date' in df:      # a real Excel date in the file; DD-MM-YYYY on screen
         df['Received Date'] = df['Received Date'].map(lambda v: f'{v[8:10]}-{v[5:7]}-{v[0:4]}' if len(v) >= 10 and v[4] == '-' else v)
     return df
+
+
+def open_run(rid, go):
+    """Open one run's detail page (from the list, a notice or a message)."""
+    st.session_state.nach_open = rid
+    st.session_state.runs_table_n = st.session_state.get('runs_table_n', 0) + 1   # forget the clicked row in the list
+    go(RUN_PAGE)
+    st.rerun()

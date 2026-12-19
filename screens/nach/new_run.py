@@ -9,7 +9,7 @@ import ui
 from engine import nach
 from engine.nach import archive
 
-from .common import MAKERS, download, flash, run_summary_cards, save_upload, searchable_table, when, who
+from .common import MAKERS, download, flash, open_run, run_summary_cards, save_upload, searchable_table, when, who
 
 HELD_GROUPS = {'nf': 'LAN not found', 'check': 'Check manually', 'bad': 'Bad amount or date', 'dup': 'Repeated in this file',
                'fail': 'Not paid (failed)'}
@@ -21,7 +21,7 @@ def render(user, role, go):
         return
     if not nach.master_rows():
         ui.banner('The LAN master is empty. Add it first on <b>LAN master</b>, otherwise every collected row will be "LAN Not Found".', 'warn')
-    _upload(user)
+    _upload(user, go)
     drafts = [r for r in archive.find_runs(statuses=['REVIEW']) if role == 'Admin' or nach.owner(r) == user]
     if not drafts:
         st.caption('Your drafts appear here after you check a file.')
@@ -32,7 +32,7 @@ def render(user, role, go):
 
 
 # ------------------------------------------------------------------ upload one or more files
-def _upload(user):
+def _upload(user, go):
     with st.container(border=True):
         st.markdown('**Upload ICICI file(s)**')
         st.caption('One file per product, exactly as ICICI sent it. Upload SBL, SGL, or both together.')
@@ -58,15 +58,28 @@ def _upload(user):
                 for f in files:
                     try:
                         rid = nach.analyse(save_upload(f), f.name, user, product=products[f.name])
-                        results.append(('good', f'{f.name}: checked as {rid}.'))
+                        results.append(('good', f'{f.name}: checked as {rid}.', None))
                         st.session_state.nach_run = rid
+                    except nach.AlreadyDone as e:   # not an error: the file was handled before; offer that run
+                        results.append(('info', f'{f.name}: {e}', e.run_id))
                     except Exception as e:   # one bad file must not stop the others
-                        results.append(('bad', f'{f.name}: {e}'))
+                        results.append(('bad', f'{f.name}: {e}', None))
             st.session_state.nr_results = results
             st.session_state.nr_upload_n = n + 1          # empty the upload box
             st.rerun()
-        for kind, text in st.session_state.pop('nr_results', []):
-            ui.banner(ui.esc(text), kind)
+        results = st.session_state.get('nr_results', [])
+        for i, (kind, text, earlier) in enumerate(results):
+            if not earlier:
+                ui.banner(ui.esc(text), kind)
+                continue
+            c1, c2 = st.columns([5, 1])
+            with c1:
+                ui.banner(ui.esc(text), kind)
+            if c2.button('Open that run', key=f'nr_open_{i}', type='primary', width='stretch'):
+                st.session_state.pop('nr_results', None)
+                open_run(earlier, go)
+        if results and not any(r[2] for r in results):
+            st.session_state.pop('nr_results', None)
 
 
 # ------------------------------------------------------------------ several drafts at once (e.g. SBL and SGL)
