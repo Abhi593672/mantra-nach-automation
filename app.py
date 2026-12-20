@@ -156,7 +156,7 @@ def forgot_password():
         st.info('Email is not set up yet, so codes cannot be sent. Ask Admin to reset your password.')
     elif st.session_state.forgot == 'email':
         st.caption('Type the email ID you sign in with. We will email you a 6-digit code.')
-        with st.form('forgot_email'):
+        with st.form('fp_email_form'):
             e = st.text_input('Email ID', placeholder='name@company.com')
             if st.form_submit_button('Send me a code', type='primary', width='stretch'):
                 e = (e or '').strip().lower()
@@ -174,7 +174,7 @@ def forgot_password():
         e = st.session_state.get('forgot_email', '')
         st.success(f'If {e} has an account, a code is on its way. Check your inbox and the Spam folder. '
                    f'It works for {db.RESET_MINUTES} minutes.')
-        with st.form('forgot_code'):
+        with st.form('fp_code_form'):
             code = st.text_input('6-digit code', max_chars=6)
             p1 = st.text_input('New password', type='password')
             p2 = st.text_input('Type it again', type='password')
