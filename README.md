@@ -26,6 +26,12 @@ Runs are named by product and collection date, e.g. **SBL · Collection 10-11-20
 **Forgot password:** on the sign-in page, a 6-digit code is emailed (needs email set up); it works once for 5 minutes and also unlocks the account.
 **UPI reconciliation** is hidden until Admin switches it on (Settings).
 
+**Roles & permissions (Admin → Members, roles & settings):** Admin creates roles (e.g. Operations, Checker, Team Lead) and ticks
+which screens and actions each role has; members get one role each. **Admin** is a fixed full-access role and one active Admin
+always remains. The list of screens and actions is `engine/access.py` (CATALOG): a new screen or feature is one line there and
+appears on the Roles page, off for every role until ticked. Whatever is ticked, the sender of a run cannot approve it and only its
+maker marks it uploaded. Every role and member change is in the activity log.
+
 One web app with two systems (pick in the sidebar):
 
 - **NACH Collection Upload** – PRD **Section C** (see Part A below)

@@ -205,7 +205,7 @@ def test_admin_hands_a_run_over_and_only_the_new_owner_can_finish(run):
     nach.approve(run, 'chk')
     with pytest.raises(NachError, match='reason'):
         nach.hand_over(run, 'ops2', 'admin', '')
-    with pytest.raises(NachError, match='active Operations user'):
+    with pytest.raises(NachError, match='can make NACH runs'):
         nach.hand_over(run, 'chk', 'admin', 'on leave')
     nach.hand_over(run, 'ops2', 'admin', 'on leave')
     nach.file1_downloaded(run, 'ops2')
