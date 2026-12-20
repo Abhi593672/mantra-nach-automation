@@ -26,6 +26,11 @@ Runs are named by product and collection date, e.g. **SBL · Collection 10-11-20
 **Forgot password:** on the sign-in page, a 6-digit code is emailed (needs email set up); it works once for 5 minutes and also unlocks the account.
 **UPI reconciliation** is hidden until Admin switches it on (Settings).
 
+**Adding a member:** Admin enters name, email ID and role and clicks **Send invite**. The person gets an email link
+(works once, for 24 hours), sets their own password and is signed in; that also confirms the email ID. Members show as
+*Invited* / *Invite expired* until then, with **Resend invite** and **Cancel invite**; the Admin who invited is emailed when they
+join. Without email, Admin can still set a starting password instead. The portal link must be set in Settings → Email notices.
+
 **Roles & permissions (Admin → Members, roles & settings):** Admin creates roles (e.g. Operations, Checker, Team Lead) and ticks
 which screens and actions each role has; members get one role each. **Admin** is a fixed full-access role and one active Admin
 always remains. The list of screens and actions is `engine/access.py` (CATALOG): a new screen or feature is one line there and

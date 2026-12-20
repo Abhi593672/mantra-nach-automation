@@ -54,9 +54,9 @@ def status_text() -> str:
     return f'On. Emails are sent from {sender()}.'
 
 
-def page(title: str, lines: list[str], button: str = '') -> str:
-    """A plain branded email body. lines are already-escaped HTML paragraphs."""
-    url = portal_url()
+def page(title: str, lines: list[str], button: str = '', link: str = '') -> str:
+    """A plain branded email body. lines are already-escaped HTML paragraphs. The button opens link (default: the portal)."""
+    url = link or portal_url()
     btn = (f'<p style="margin:24px 0"><a href="{html.escape(url)}" style="background:{BRAND};color:#fff;padding:10px 18px;'
            f'border-radius:6px;text-decoration:none;font-weight:600">{html.escape(button)}</a></p>') if button and url else ''
     body = ''.join(f'<p style="margin:0 0 12px">{x}</p>' for x in lines)
@@ -121,8 +121,9 @@ def send(to, subject: str, html_body: str, user: str = 'system', ref: str = '', 
 
 def emails_of(usernames=(), roles=()) -> list[str]:
     """Email IDs of active users, by username and/or by role."""
-    out = []
+    from .members import pending_invites  # (members.py uses this module)
+    out, waiting = [], pending_invites()            # invited but not joined yet: no work emails
     for u in db.rows('SELECT username, role, email FROM users WHERE active=1'):
-        if u.get('email') and (u['username'] in usernames or u['role'] in roles):
+        if u.get('email') and u['username'] not in waiting and (u['username'] in usernames or u['role'] in roles):
             out.append(u['email'])
     return out
