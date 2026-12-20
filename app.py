@@ -23,7 +23,7 @@ for _key in ('DATABASE_URL', 'FIRST_ADMIN_EMAIL', 'FIRST_ADMIN_PASSWORD', 'BREVO
         pass  # no secrets file
 # engine reads DATABASE_URL when imported, so it comes after the secrets above
 import ui  # noqa: E402
-from engine import db, mail, nach, service, whatsapp  # noqa: E402
+from engine import access, db, mail, nach, service, whatsapp  # noqa: E402
 
 st.set_page_config(page_title='Mantra Capital – Collection Portal', page_icon='💠', layout='wide')
 ui.setup()
@@ -34,12 +34,8 @@ LOGO = ui.LOGO
 IDLE_MINUTES = 20
 MAX_HOURS = 8                # sign in again at least once a working day, even when active
 LOGIN_COOKIE = 'mc_login'    # holds only a random sign-in key; the database decides whether it is still valid
-CAN = {
-    'upload_bank': ('Accounts', 'Admin'),
-    'upload_ac': ('Operations', 'Admin'),
-    'whatsapp': ('Operations', 'Admin'),
-    'match': ('Operations', 'Admin'),
-    'admin': ('Admin',),
+CAN = {   # UPI actions -> the permission that allows them (Admin ticks permissions per role)
+    'upload_bank': 'upi.bank', 'upload_ac': 'upi.ac', 'whatsapp': 'upi.whatsapp', 'match': 'upi.match',
 }
 STATUS_ICON = {'OPEN': 'Open', 'LOCKED': 'Locked', 'MATCHING': 'Matching…', 'CLOSED': 'Closed', 'FAILED': 'Failed'}
 
@@ -50,14 +46,8 @@ GROUPS = [
                            ('NACH · Approvals', 'Approvals'), ('NACH · Master Upload', 'LAN master')]),
     ('UPI reconciliation', [('Daily Session', "Today's session"), ('WhatsApp Download', 'WhatsApp payments'), ('Downloaded Payments', 'Screenshots & OCR'),
                             ('Start Matching', 'Start matching'), ('Results', 'Results'), ('Reports', 'Output files'), ('Session History', 'Session history')]),
-    ('Administration', [('Admin', 'Users, settings & log')]),
+    ('Administration', [('Admin', 'Members, roles & settings')]),
 ]
-ACCESS = {
-    'Accounts': {'home', 'NACH · Home', 'NACH · Runs', 'NACH · Run', 'Daily Session', 'Results', 'Reports', 'Session History'},
-    'Operations': {'home', 'NACH · Home', 'NACH · Runs', 'NACH · Run', 'NACH · New Run', 'NACH · Master Upload',
-                   'Daily Session', 'WhatsApp Download', 'Downloaded Payments', 'Start Matching', 'Results', 'Reports', 'Session History'},
-    'Checker': {'home', 'NACH · Home', 'NACH · Runs', 'NACH · Run', 'NACH · Approvals', 'Results', 'Reports', 'Session History'},
-}
 # pages of the earlier 7-screen NACH layout (saved sign-ins, old links) open their new place
 OLD_PAGES = {'NACH · Dashboard': 'NACH · Home', 'NACH · Output Files': 'NACH · Runs', 'NACH · Processing History': 'NACH · Runs',
              'NACH · ICICI File Upload': 'NACH · New Run', 'NACH · Review': 'NACH · New Run'}
@@ -80,7 +70,7 @@ def can_view(role, pid):
     pid = OLD_PAGES.get(pid, pid)
     if pid in UPI_PAGES and not upi_on():
         return False
-    return role == 'Admin' or pid in ACCESS.get(role, set())
+    return access.can_open(role, pid)
 
 
 def go(pid):
@@ -322,7 +312,7 @@ user, role = st.session_state.user, st.session_state.role
 
 
 def allowed(k):
-    return role in CAN[k]
+    return access.can(role, CAN[k])
 
 
 if not can_view(role, st.session_state.get('page', 'home')):
@@ -350,7 +340,7 @@ def watch_nach_runs():
 # ------------------------------------------------------------------ sidebar
 with st.sidebar:
     st.markdown(f'<div class="mc-logo" style="margin:4px 0 6px">{ui.logo_html(30)}</div>', unsafe_allow_html=True)
-    pending = len(nach.runs_with_status('PENDING')) if role in ('Checker', 'Admin') else 0
+    pending = len(nach.runs_with_status('PENDING')) if access.can(role, 'nach.run.approve') else 0
     for title, items in GROUPS:
         vis = [(pid, lbl) for pid, lbl in items if can_view(role, pid)]
         if not vis:
@@ -381,10 +371,10 @@ if page == 'home' or page.startswith('NACH'):   # UPI screens are never refreshe
 if page == 'home':
     ui.header('Welcome', f"Hello, {st.session_state.get('name') or user}", 'Your work for today.')
     todo = []
-    if role in ('Checker', 'Admin'):
+    if access.can(role, 'nach.run.approve'):
         for rid in nach.runs_with_status('PENDING'):
             todo.append((f'NACH run {rid} is waiting for your approval.', 'NACH · Approvals'))
-    if role in ('Operations', 'Admin'):
+    if access.can(role, 'nach.run.create'):
         for r in db.rows("SELECT id, status, maker, owner, by_user, comment FROM nach_runs WHERE status IN ('REVIEW','APPROVED','DONE') ORDER BY at DESC, id DESC"):
             if nach.owner(r) != user:
                 continue      # each person sees only their own runs here
@@ -458,6 +448,76 @@ def _email_settings(user):
         (st.success if ok else st.error)(('Sent. Check your inbox (and the spam folder). ' if ok else 'Not sent. ') + why)
 
 
+def assignable_roles():
+    """Roles this person may give: only an Admin can make someone Admin."""
+    names = access.role_names()
+    return names if st.session_state.get('role') == access.ADMIN else [n for n in names if n != access.ADMIN]
+
+
+def roles_tab(user):
+    """Roles & permissions: every role with its members; create a role or change what it can see and do."""
+    msg = st.session_state.pop('role_msg', None)
+    if msg:
+        st.success(msg)
+    all_roles = access.roles()
+    st.dataframe(pd.DataFrame([{'Role': r['name'], 'Members': r['members'],
+                                'Permissions': 'All (fixed)' if r['fixed'] else f"{len(r['perms'])} of {len(access.ALL)}",
+                                'About': r['description'], 'Last changed': f"{r['updated_at'][:16]} by {r['updated_by']}" if r['updated_at'] else ''}
+                               for r in all_roles]), hide_index=True, width='stretch')
+    names = [r['name'] for r in all_roles if not r['fixed']]
+    if 'role_pick_next' in st.session_state:          # set before the box is drawn (never after)
+        nxt = st.session_state.pop('role_pick_next')
+        st.session_state.role_pick = nxt if nxt in names else '➕ New role'
+    pick = st.selectbox('Role to change', ['➕ New role'] + names, key='role_pick')
+    cur = next((r for r in all_roles if r['name'] == pick), None)
+    old = cur['name'] if cur else ''
+    k = 're_' + (old or 'new') + '_'
+    with st.container(border=True):
+        a, b = st.columns([1, 2])
+        name = a.text_input('Role name', value=old, key=k + 'name', placeholder='e.g. Senior Checker')
+        about = b.text_input('About this role (optional)', value=cur['description'] if cur else '', key=k + 'about')
+        st.markdown('**What this role can see and do**')
+        have = cur['perms'] if cur else set()
+        chosen = []
+        for group, items in access.CATALOG:
+            keys = [k + p for p, _ in items]
+            for p, _ in items:
+                st.session_state.setdefault(k + p, p in have)
+
+            def all_changed(keys=keys, gk=k + 'all_' + group):
+                for x in keys:
+                    st.session_state[x] = st.session_state[gk]
+            st.markdown(f'<div class="mc-kicker" style="margin-top:10px">{ui.esc(group)}</div>', unsafe_allow_html=True)
+            st.session_state[k + 'all_' + group] = all(st.session_state[x] for x in keys)
+            st.checkbox('All', key=k + 'all_' + group, on_change=all_changed)
+            cols = st.columns(2)
+            for i, (p, label) in enumerate(items):
+                if cols[i % 2].checkbox(label, key=k + p):
+                    chosen.append(p)
+        st.caption('The person who sent a run still cannot approve or reject it, and only its maker marks it uploaded, '
+                   'whatever is ticked. Changes apply to members at their next click.')
+        c1, c2 = st.columns([1, 1])
+        if c1.button('Save role' if old else 'Create role', type='primary', width='stretch'):
+            try:
+                access.save_role(name, chosen, about, user, old_name=old)
+                for x in [x for x in st.session_state if str(x).startswith(k)]:
+                    del st.session_state[x]
+                st.session_state.role_msg = f'Role {name.strip()} saved with {len(chosen)} permission(s).'
+                st.session_state.role_pick_next = name.strip()
+                st.rerun()
+            except access.RoleError as e:
+                st.error(str(e))
+        if old and c2.button('Delete role', width='stretch', disabled=bool(cur['members']),
+                             help='Give its members another role first.' if cur['members'] else None):
+            try:
+                access.delete_role(old, user)
+                st.session_state.role_msg = f'Role {old} deleted.'
+                st.session_state.role_pick_next = ''
+                st.rerun()
+            except access.RoleError as e:
+                st.error(str(e))
+
+
 def header(title, sub=''):
     ui.header('UPI reconciliation', LABEL.get(page, title), UPI_SUB.get(page, ''))
     if S:
@@ -476,13 +536,13 @@ def save_upload(f):
 if page == 'Daily Session':
     today = datetime.now().strftime('%Y%m%d')
     todays = db.rows("SELECT id FROM sessions WHERE id LIKE ? ORDER BY id DESC", (f'RS-{today}-%',))
-    if not todays and role in ('Accounts', 'Operations', 'Admin'):
+    if not todays and (allowed('upload_bank') or allowed('upload_ac')):
         st.session_state.sid = service.new_session('system'); st.rerun()
     if todays and (not S or not S['id'].startswith(f'RS-{today}')) and not st.session_state.get('picked_old'):
         st.session_state.sid = todays[0]['id']; S = service.get(st.session_state.sid)
     need_session()
     header('', f"created {S['created_at']} by {S['created_by']}")
-    if role == 'Admin' and S['status'] != 'OPEN' and st.button('Start another session for today'):
+    if access.can(role, 'admin.settings') and S['status'] != 'OPEN' and st.button('Start another session for today'):
         st.session_state.sid = service.new_session(user); st.rerun()
     c1, c2 = st.columns(2)
     with c1:
@@ -704,136 +764,157 @@ elif page == 'Session History':
             st.dataframe(pd.DataFrame(db.rows('SELECT at, username, action, detail FROM audit WHERE session_id=? ORDER BY at', (sid,))), hide_index=True, width='stretch')
 
 elif page == 'Admin':
-    ui.header('Administration', 'Users, settings & log', 'Manage users, NACH settings and see every action taken in the portal.')
-    tabs = st.tabs(['Users', 'Settings', 'Activity log'] + (['Failed UPI runs'] if upi_on() else []))
-    t1, t2, t3 = tabs[:3]
-    t4 = tabs[3] if len(tabs) > 3 else None
-    with t1:
-        us = db.rows('SELECT username, email, full_name, role, active, must_change, failed, last_login, created_at FROM users ORDER BY full_name, username')
+    ui.header('Administration', 'Members, roles & settings', 'Members, what each role can see and do, settings, and every action taken.')
+    wanted = [('t1', 'Members', 'admin.members'), ('tr', 'Roles & permissions', 'admin.roles'), ('t2', 'Settings', 'admin.settings'),
+              ('t3', 'Activity log', 'admin.log')] + ([('t4', 'Failed UPI runs', 'admin.log')] if upi_on() else [])
+    shown = [(k, name) for k, name, perm in wanted if access.can(role, perm)]
+    made = dict(zip([k for k, _ in shown], st.tabs([name for _, name in shown]), strict=True))
+    t1, tr, t2, t3, t4 = (made.get(k) for k in ('t1', 'tr', 't2', 't3', 't4'))
+    if tr is not None:
+        with tr:
+            roles_tab(user)
+    if t1 is not None:
+        with t1:
+            us = db.rows('SELECT username, email, full_name, role, active, must_change, failed, last_login, created_at FROM users ORDER BY full_name, username')
 
-        def login_of(u):
-            return u.get('email') or u['username']
+            def login_of(u):
+                return u.get('email') or u['username']
 
-        st.dataframe(pd.DataFrame([{'Name': u.get('full_name') or '', 'Email ID': u.get('email') or '(none yet: signs in as ' + u['username'] + ')',
-                                    'Role': u['role'],
-                                    'Status': 'Disabled' if not u['active'] else 'Locked' if (u.get('failed') or 0) >= db.MAX_FAILS else 'Must set own password' if u.get('must_change') else 'Active',
-                                    'Last sign-in': u.get('last_login') or 'Never'} for u in us]), hide_index=True, width='stretch')
-        if st.session_state.get('user_msg'):
-            st.success(st.session_state.pop('user_msg'))
-        rule = 'At least 10 characters, with a capital letter, a number and a symbol.'
-        c1, c2 = st.columns(2)
-        with c1.container(border=True):
-            st.markdown('**Add a member**')
-            with st.form('adduser', clear_on_submit=True):
-                nn = st.text_input('Name')
-                ne = st.text_input('Email ID (used to sign in)')
-                p1 = st.text_input('Starting password', type='password')
-                p2 = st.text_input('Type the password again', type='password')
-                nr = st.selectbox('Role', list(db.ROLES))
-                st.caption(rule + ' Share it with the person yourself; they must choose their own password at first sign-in.')
-                if st.form_submit_button('Add member', type='primary'):
-                    e = (ne or '').strip().lower()
-                    prob = ('Enter the name.' if not (nn or '').strip()
-                            else 'Enter a valid email ID, e.g. name@mantracapital.in.' if not db.valid_email(e)
-                            else 'This email ID is already used by another member.' if db.email_taken(e)
-                            else 'The two passwords are not the same.' if p1 != p2
-                            else db.password_problem(p1))
-                    if prob:
-                        st.error(prob)
-                    else:
-                        db.add_user(e, p1, nr, full_name=nn.strip(), must_change=1, email=e)
-                        db.audit(user, '', 'Member added', f'{nn.strip()} <{e}> ({nr})')
-                        st.session_state.user_msg = f'{nn.strip()} added as {nr}. They sign in with {e} and the starting password, then set their own.'
-                        st.rerun()
-        with c2.container(border=True):
-            st.markdown('**Change a member**')
-            others = {f"{u.get('full_name') or u['username']}  ·  {login_of(u)}": u for u in us if u['username'] != user}
-            pick = st.selectbox('Member', [''] + list(others))
-            if pick:
-                u = others[pick]
-                with st.form('resetpw', clear_on_submit=True):
-                    st.markdown('Set a new starting password (also unlocks a locked account)')
-                    r1 = st.text_input('New starting password', type='password')
-                    r2 = st.text_input('Type it again', type='password')
-                    st.caption(rule)
-                    if st.form_submit_button('Reset password', width='stretch'):
-                        prob = 'The two passwords are not the same.' if r1 != r2 else db.password_problem(r1)
+            st.dataframe(pd.DataFrame([{'Name': u.get('full_name') or '', 'Email ID': u.get('email') or '(none yet: signs in as ' + u['username'] + ')',
+                                        'Role': u['role'],
+                                        'Status': 'Disabled' if not u['active'] else 'Locked' if (u.get('failed') or 0) >= db.MAX_FAILS else 'Must set own password' if u.get('must_change') else 'Active',
+                                        'Last sign-in': u.get('last_login') or 'Never'} for u in us]), hide_index=True, width='stretch')
+            if st.session_state.get('user_msg'):
+                st.success(st.session_state.pop('user_msg'))
+            rule = 'At least 10 characters, with a capital letter, a number and a symbol.'
+            c1, c2 = st.columns(2)
+            with c1.container(border=True):
+                st.markdown('**Add a member**')
+                with st.form('adduser', clear_on_submit=True):
+                    nn = st.text_input('Name')
+                    ne = st.text_input('Email ID (used to sign in)')
+                    p1 = st.text_input('Starting password', type='password')
+                    p2 = st.text_input('Type the password again', type='password')
+                    nr = st.selectbox('Role', assignable_roles())
+                    st.caption(rule + ' Share it with the person yourself; they must choose their own password at first sign-in.')
+                    if st.form_submit_button('Add member', type='primary'):
+                        e = (ne or '').strip().lower()
+                        prob = ('Enter the name.' if not (nn or '').strip()
+                                else 'Enter a valid email ID, e.g. name@mantracapital.in.' if not db.valid_email(e)
+                                else 'This email ID is already used by another member.' if db.email_taken(e)
+                                else 'The two passwords are not the same.' if p1 != p2
+                                else db.password_problem(p1))
                         if prob:
                             st.error(prob)
                         else:
-                            db.reset_password(u['username'], r1); db.audit(user, '', 'Password reset', login_of(u))
-                            st.session_state.user_msg = f'New starting password set for {login_of(u)}. They must choose their own at the next sign-in.'
+                            db.add_user(e, p1, nr, full_name=nn.strip(), must_change=1, email=e)
+                            db.audit(user, '', 'Member added', f'{nn.strip()} <{e}> ({nr})')
+                            st.session_state.user_msg = f'{nn.strip()} added as {nr}. They sign in with {e} and the starting password, then set their own.'
                             st.rerun()
-                with st.form('setmail'):
-                    ce = st.text_input('Email ID', value=u.get('email') or '')
-                    if st.form_submit_button('Save email ID', width='stretch'):
-                        e = (ce or '').strip().lower()
-                        if not db.valid_email(e):
-                            st.error('Enter a valid email ID.')
-                        elif db.email_taken(e, except_user=u['username']):
-                            st.error('This email ID is already used by another member.')
-                        else:
-                            db.set_email(u['username'], e); db.audit(user, '', 'Email ID changed', f"{u['username']} -> {e}")
-                            st.session_state.user_msg = f'{u.get("full_name") or u["username"]} now signs in with {e}.'
-                            st.rerun()
-                if st.button('Disable member' if u['active'] else 'Enable member', width='stretch'):
-                    db.set_active(u['username'], not u['active'])
-                    db.audit(user, '', 'User disabled' if u['active'] else 'User enabled', login_of(u)); st.rerun()
-    with t2:
-        with st.container(border=True):
-            st.markdown('**NACH voucher ending**')
-            cur = nach.voucher_bank()
-            v = st.radio('Voucher ending', ['ICIC', 'ICICI'], index=0 if cur == 'ICIC' else 1, horizontal=True, label_visibility='collapsed')
-            st.caption(f'Example: {nach.voucher("10-11-2026") if v == cur else "TPSL-10-11-2026-NACH5287-" + v}')
-            if v != cur and st.button('Save', type='primary'):
-                db.set_setting('nach_voucher_bank', v, user); st.rerun()
-            st.markdown('Ledger Name **ICICI Bank** · Payment Type **EMI** · Mode **Bank** · Channel **NACH** · Upload Status **ToDo**')
-            st.markdown('**NACH approval (maker–checker)**')
-            ap = nach.approval_on()
-            new_ap = st.toggle('A Checker must approve each run before File 1 can be downloaded', value=ap)
-            st.caption('On: Operations sends for approval and another person approves. Off: File 1 is released as soon as Operations creates the files.')
-            if new_ap != ap:
-                db.set_setting('nach_approval', 'on' if new_ap else 'off', user); st.rerun()
-            st.markdown(f'Sign-in: lock after **{db.MAX_FAILS}** wrong attempts · sign out after **{IDLE_MINUTES}** minutes idle')
-            st.markdown('**UPI reconciliation (second automation)**')
-            up = upi_on()
-            new_up = st.toggle('Show UPI reconciliation in the menu and on Home', value=up)
-            st.caption('Off: the UPI pages are hidden from everyone. Nothing is deleted; switch it on again at any time.')
-            if new_up != up:
-                db.set_setting('show_upi', 'on' if new_up else 'off', user)
-                db.audit(user, '', 'UPI reconciliation shown' if new_up else 'UPI reconciliation hidden'); st.rerun()
-            st.markdown('**Contacts and names**')
-            with st.form('names'):
-                hc = st.text_input('Help contact shown in the menu (email or phone)', value=db.get_setting('help_contact', ''))
-                wg = (st.text_input('WhatsApp collection group name (UPI)', value=db.get_setting('wa_group', '')) if upi_on()
-                      else db.get_setting('wa_group', ''))
-                if st.form_submit_button('Save'):
-                    for k, v in (('help_contact', hc.strip()), ('wa_group', wg.strip())):
-                        if v != db.get_setting(k, ''):
-                            db.set_setting(k, v, user)
-                    st.rerun()
-            _email_settings(user)
-            st.markdown('Database: **' + ('PostgreSQL' if db.PG else 'Local file (SQLite)') + '**')
-            if st.button('Check database speed'):
-                t0 = time.time()
-                for _ in range(3):
-                    db.one('SELECT 1 x')
-                ms = (time.time() - t0) / 3 * 1000
-                st.info(f'One trip to the database takes about **{ms:.0f} ms**. A screen needs 3 to 6 trips. '
-                        + ('That is slow: the database is far from where the portal runs.' if ms > 150 else 'That is fine.'))
-        if upi_on():
-            with st.expander('UPI configuration (config.json)'), open(os.path.join(ROOT, 'config.json')) as fh:
-                st.code(fh.read(), language='json')
-    with t3:
-        q = st.text_input('Search the log (user, action or detail)')
-        logs = db.rows('SELECT at, username, session_id, action, detail FROM audit ORDER BY at DESC LIMIT 2000')
-        if q:
-            ql = q.lower(); logs = [x for x in logs if ql in ' '.join(str(v) for v in x.values()).lower()]
-        if not logs:
-            st.info('Nothing in the log yet. Every sign-in, upload, approval and download is added here as it happens.')
-        else:
-            st.dataframe(pd.DataFrame(logs[:500]).rename(columns={'at': 'Time', 'username': 'User', 'session_id': 'Run / session', 'action': 'Action', 'detail': 'Detail'}),
-                         hide_index=True, width='stretch')
+            with c2.container(border=True):
+                st.markdown('**Change a member**')
+                others = {f"{u.get('full_name') or u['username']}  ·  {login_of(u)}  ·  {u['role']}": u for u in us
+                          if u['username'] != user and (role == access.ADMIN or u['role'] != access.ADMIN)}
+                pick = st.selectbox('Member', [''] + list(others))
+                if pick:
+                    u = others[pick]
+                    with st.form('setrole'):
+                        names = assignable_roles()
+                        nr2 = st.selectbox('Role', names, index=names.index(u['role']) if u['role'] in names else 0)
+                        if st.form_submit_button('Change role', width='stretch') and nr2 != u['role']:
+                            try:
+                                access.set_member_role(u['username'], nr2, user)
+                                st.session_state.user_msg = f"{u.get('full_name') or login_of(u)} is now {nr2}."
+                                st.rerun()
+                            except access.RoleError as e:
+                                st.error(str(e))
+                    with st.form('resetpw', clear_on_submit=True):
+                        st.markdown('Set a new starting password (also unlocks a locked account)')
+                        r1 = st.text_input('New starting password', type='password')
+                        r2 = st.text_input('Type it again', type='password')
+                        st.caption(rule)
+                        if st.form_submit_button('Reset password', width='stretch'):
+                            prob = 'The two passwords are not the same.' if r1 != r2 else db.password_problem(r1)
+                            if prob:
+                                st.error(prob)
+                            else:
+                                db.reset_password(u['username'], r1); db.audit(user, '', 'Password reset', login_of(u))
+                                st.session_state.user_msg = f'New starting password set for {login_of(u)}. They must choose their own at the next sign-in.'
+                                st.rerun()
+                    with st.form('setmail'):
+                        ce = st.text_input('Email ID', value=u.get('email') or '')
+                        if st.form_submit_button('Save email ID', width='stretch'):
+                            e = (ce or '').strip().lower()
+                            if not db.valid_email(e):
+                                st.error('Enter a valid email ID.')
+                            elif db.email_taken(e, except_user=u['username']):
+                                st.error('This email ID is already used by another member.')
+                            else:
+                                db.set_email(u['username'], e); db.audit(user, '', 'Email ID changed', f"{u['username']} -> {e}")
+                                st.session_state.user_msg = f'{u.get("full_name") or u["username"]} now signs in with {e}.'
+                                st.rerun()
+                    if u['active'] and not access.can_disable(u['username']):
+                        st.caption('This is the only active Admin, so it cannot be disabled.')
+                    elif st.button('Disable member' if u['active'] else 'Enable member', width='stretch'):
+                        db.set_active(u['username'], not u['active'])
+                        db.audit(user, '', 'User disabled' if u['active'] else 'User enabled', login_of(u)); st.rerun()
+    if t2 is not None:
+        with t2:
+            with st.container(border=True):
+                st.markdown('**NACH voucher ending**')
+                cur = nach.voucher_bank()
+                v = st.radio('Voucher ending', ['ICIC', 'ICICI'], index=0 if cur == 'ICIC' else 1, horizontal=True, label_visibility='collapsed')
+                st.caption(f'Example: {nach.voucher("10-11-2026") if v == cur else "TPSL-10-11-2026-NACH5287-" + v}')
+                if v != cur and st.button('Save', type='primary'):
+                    db.set_setting('nach_voucher_bank', v, user); st.rerun()
+                st.markdown('Ledger Name **ICICI Bank** · Payment Type **EMI** · Mode **Bank** · Channel **NACH** · Upload Status **ToDo**')
+                st.markdown('**NACH approval (maker–checker)**')
+                ap = nach.approval_on()
+                new_ap = st.toggle('A Checker must approve each run before File 1 can be downloaded', value=ap)
+                st.caption('On: Operations sends for approval and another person approves. Off: File 1 is released as soon as Operations creates the files.')
+                if new_ap != ap:
+                    db.set_setting('nach_approval', 'on' if new_ap else 'off', user); st.rerun()
+                st.markdown(f'Sign-in: lock after **{db.MAX_FAILS}** wrong attempts · sign out after **{IDLE_MINUTES}** minutes idle')
+                st.markdown('**UPI reconciliation (second automation)**')
+                up = upi_on()
+                new_up = st.toggle('Show UPI reconciliation in the menu and on Home', value=up)
+                st.caption('Off: the UPI pages are hidden from everyone. Nothing is deleted; switch it on again at any time.')
+                if new_up != up:
+                    db.set_setting('show_upi', 'on' if new_up else 'off', user)
+                    db.audit(user, '', 'UPI reconciliation shown' if new_up else 'UPI reconciliation hidden'); st.rerun()
+                st.markdown('**Contacts and names**')
+                with st.form('names'):
+                    hc = st.text_input('Help contact shown in the menu (email or phone)', value=db.get_setting('help_contact', ''))
+                    wg = (st.text_input('WhatsApp collection group name (UPI)', value=db.get_setting('wa_group', '')) if upi_on()
+                          else db.get_setting('wa_group', ''))
+                    if st.form_submit_button('Save'):
+                        for k, v in (('help_contact', hc.strip()), ('wa_group', wg.strip())):
+                            if v != db.get_setting(k, ''):
+                                db.set_setting(k, v, user)
+                        st.rerun()
+                _email_settings(user)
+                st.markdown('Database: **' + ('PostgreSQL' if db.PG else 'Local file (SQLite)') + '**')
+                if st.button('Check database speed'):
+                    t0 = time.time()
+                    for _ in range(3):
+                        db.one('SELECT 1 x')
+                    ms = (time.time() - t0) / 3 * 1000
+                    st.info(f'One trip to the database takes about **{ms:.0f} ms**. A screen needs 3 to 6 trips. '
+                            + ('That is slow: the database is far from where the portal runs.' if ms > 150 else 'That is fine.'))
+            if upi_on():
+                with st.expander('UPI configuration (config.json)'), open(os.path.join(ROOT, 'config.json')) as fh:
+                    st.code(fh.read(), language='json')
+    if t3 is not None:
+        with t3:
+            q = st.text_input('Search the log (user, action or detail)')
+            logs = db.rows('SELECT at, username, session_id, action, detail FROM audit ORDER BY at DESC LIMIT 2000')
+            if q:
+                ql = q.lower(); logs = [x for x in logs if ql in ' '.join(str(v) for v in x.values()).lower()]
+            if not logs:
+                st.info('Nothing in the log yet. Every sign-in, upload, approval and download is added here as it happens.')
+            else:
+                st.dataframe(pd.DataFrame(logs[:500]).rename(columns={'at': 'Time', 'username': 'User', 'session_id': 'Run / session', 'action': 'Action', 'detail': 'Detail'}),
+                             hide_index=True, width='stretch')
     if t4 is not None:
         with t4:
             bad = db.rows("SELECT id, status, match_start, error FROM sessions WHERE status IN ('FAILED','LOCKED','MATCHING')")
