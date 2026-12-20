@@ -187,7 +187,6 @@ def conn():
 _ready = False
 
 
-ROLES = ('Accounts', 'Operations', 'Checker', 'Admin')
 FIRST_ADMIN_USER = 'admin'   # internal name of the first account; people sign in with its email ID
 MAX_FAILS = 5
 
@@ -226,6 +225,8 @@ def init(default_users=True):
         if default_users and email and pw and not c.execute('SELECT 1 FROM users').fetchone():
             add_user(FIRST_ADMIN_USER, pw, 'Admin', c, full_name='Administrator', must_change=1, email=email)
     _ready = True
+    from . import access  # roles and permissions live in their own module (it uses this one)
+    access.init()
 
 
 def has_users():

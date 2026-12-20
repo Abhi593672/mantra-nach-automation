@@ -1,6 +1,6 @@
 """NACH emails: who is told what, when a run changes hands. Sending and logging are in engine/mail.py.
 
-  sent for approval  -> every active Checker and Admin except the person who sent it
+  sent for approval  -> everyone whose role can approve, except the person who sent it
   approved           -> the run's owner (download File 1, upload into AllCloud, mark as uploaded)
   sent back          -> the run's owner, with the Checker's comment
   rejected           -> the run's owner, with the reason
@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from html import escape
 
-from .. import mail
+from .. import access, mail
 
 
 def _name(run: dict) -> str:
@@ -20,7 +20,8 @@ def _name(run: dict) -> str:
 
 
 def waiting_for_approval(run: dict, maker: str) -> None:
-    to = [e for e in mail.emails_of(roles=('Checker', 'Admin')) if e not in mail.emails_of(usernames=(maker,))]
+    approvers = [u for u in access.usernames_with('nach.run.approve') if u != maker]
+    to = mail.emails_of(usernames=approvers)
     label = _name(run)
     mail.send(to, f'Waiting for your approval: {label}', mail.page('A NACH run is waiting for your approval', [
         f'<b>{escape(label)}</b> was sent for approval by <b>{escape(maker)}</b>.',

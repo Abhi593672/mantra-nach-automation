@@ -9,7 +9,7 @@ import shutil
 import time
 from collections import defaultdict
 
-from .. import db
+from .. import access, db
 from . import notify, outputs
 from .excel import find_col, read_table
 from .master import current_map
@@ -273,15 +273,15 @@ def mark_uploaded(rid: str, user: str) -> None:
 
 
 def hand_over(rid: str, to_user: str, admin: str, reason: str) -> None:
-    """Admin only (checked by the screen): give an unfinished run to another Operations user, e.g. the maker is on leave."""
+    """Needs the hand-over permission (checked by the screen): give an unfinished run to another maker, e.g. on leave."""
     run = get_run(rid)
     if not run or run['status'] not in (RunStatus.REVIEW, RunStatus.PENDING, RunStatus.APPROVED, RunStatus.DONE):
         raise NachError('Only an unfinished run can be handed over.')
     if not (reason or '').strip():
         raise NachError('Write the reason (e.g. on leave).')
     u = db.one('SELECT username, role, active FROM users WHERE username=?', (to_user,))
-    if not u or not u['active'] or u['role'] not in ('Operations', 'Admin'):
-        raise NachError('Hand the run to an active Operations user.')
+    if not u or not u['active'] or not access.can(u['role'], 'nach.run.create'):
+        raise NachError('Hand the run to an active member whose role can make NACH runs.')
     frm = owner(run)
     if to_user == frm:
         raise NachError(f'{to_user} already owns this run.')
