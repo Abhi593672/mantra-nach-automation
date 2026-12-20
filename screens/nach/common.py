@@ -8,9 +8,14 @@ import streamlit as st
 
 import ui
 from engine import db, nach
+from engine.access import can
 
-MAKERS = ('Operations', 'Admin')
-CHECKERS = ('Checker', 'Admin')
+DECIDE = ('nach.run.approve', 'nach.run.send_back', 'nach.run.reject')   # any of these makes someone a checker
+
+
+def can_decide(role):
+    return any(can(role, p) for p in DECIDE)
+
 STATUS_KIND = {'REVIEW': 'info', 'PENDING': 'warn', 'APPROVED': 'good', 'DONE': 'good', 'UPLOADED': 'good', 'DISCARDED': 'none',
                'REJECTED': 'bad'}
 RUN_PAGE = 'NACH · Run'

@@ -10,7 +10,7 @@ import ui
 from engine import db, nach
 from engine.nach import archive
 
-from .common import inr, open_run, when, who
+from .common import can, inr, open_run, when, who
 
 PERIODS = ['All time', 'This month', 'Last month', 'Last 7 days', 'Today', 'Choose dates']
 STATUS_FILTER = {'All': ['REVIEW', 'PENDING', 'APPROVED', 'DONE', 'UPLOADED', 'REJECTED'], 'Draft': ['REVIEW'], 'Waiting for approval': ['PENDING'],
@@ -38,7 +38,8 @@ def render(user, role, go):
     rows = pick.selection.rows if pick and pick.selection else []
     if rows:
         open_run(runs[rows[0]]['id'], go)
-    _zip(runs, span, user)
+    if can(role, 'nach.zip.download'):
+        _zip(runs, span, user)
 
 
 def _filtered():

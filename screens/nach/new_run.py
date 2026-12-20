@@ -9,24 +9,25 @@ import ui
 from engine import nach
 from engine.nach import archive
 
-from .common import MAKERS, download, flash, open_run, run_summary_cards, save_upload, searchable_table, when, who
+from .common import can, download, flash, open_run, run_summary_cards, save_upload, searchable_table, when, who
 
 HELD_GROUPS = {'nf': 'LAN not found', 'check': 'Check manually', 'bad': 'Bad amount or date', 'dup': 'Repeated in this file',
                'fail': 'Not paid (failed)'}
 
 
 def render(user, role, go):
-    if role not in MAKERS:
-        st.info('Only Operations or Admin can make a run.')
+    if not can(role, 'nach.run.create'):
+        st.info('Your role cannot make NACH runs.')
         return
     if not nach.master_rows():
         ui.banner('The LAN master is empty. Add it first on <b>LAN master</b>, otherwise every collected row will be "LAN Not Found".', 'warn')
     _upload(user, go)
-    drafts = [r for r in archive.find_runs(statuses=['REVIEW']) if role == 'Admin' or nach.owner(r) == user]
+    drafts = [r for r in archive.find_runs(statuses=['REVIEW']) if can(role, 'nach.drafts.all') or nach.owner(r) == user]
     if not drafts:
         st.caption('Your drafts appear here after you check a file.')
         return
-    _send_all(drafts, user, go)
+    if can(role, 'nach.run.send'):
+        _send_all(drafts, user, go)
     run = _pick_draft(drafts)
     _review(run, user, role, go)
 
@@ -142,7 +143,10 @@ def _review(run, user, role, go):
         else:
             ok = st.checkbox(f"I have checked this run: {sm['Rows ready for AllCloud']} rows go to File 1.", key='rv_' + rid)
             approval = nach.approval_on()
-            if st.button('Send for approval' if approval else 'Create the files', type='primary', disabled=not ok):
+            may_send = can(role, 'nach.run.send')
+            if not may_send:
+                st.caption('Your role can make runs but not send them for approval.')
+            if st.button('Send for approval' if approval else 'Create the files', type='primary', disabled=not ok or not may_send):
                 try:
                     nach.generate(rid, decisions, user)
                     st.session_state.pop('nach_run', None)
@@ -212,7 +216,7 @@ def _discard(run, user, role):
         why = st.text_input('Why is it discarded?', key='disc_' + run['id'])
         if st.button('Discard draft', key='discb_' + run['id']):
             try:
-                nach.discard(run['id'], user, role == 'Admin', why)
+                nach.discard(run['id'], user, can(role, 'nach.drafts.all'), why)
                 st.session_state.pop('nach_run', None)
                 flash(f"Draft <b>{ui.esc(nach.run_label(run))}</b> discarded. It stays in the history as Discarded.", 'warn')
                 st.rerun()

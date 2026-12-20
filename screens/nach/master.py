@@ -8,7 +8,7 @@ import streamlit as st
 import ui
 from engine import nach
 
-from .common import MAKERS, save_upload
+from .common import can, save_upload
 
 
 def _file_button(path, label, key):
@@ -17,7 +17,7 @@ def _file_button(path, label, key):
 
 
 def render(user, role, go):
-    maker = role in MAKERS
+    maker = can(role, 'nach.master.edit')
     lan_cur, _, _ = nach.current_map()
     cf = nach.conflicts()
     rows = nach.master_rows()
@@ -27,7 +27,7 @@ def render(user, role, go):
     with st.container(border=True):
         st.markdown('**Add rows to the master**')
         if not maker:
-            st.info('Only Operations or Admin can change the master.')
+            st.info('Your role can see the master but not change it.')
         else:
             mode = st.radio('What are you uploading?', ['sheet', 'emi'], horizontal=True,
                             format_func=lambda m: 'Master sheet (LAN ID + Reference ID)' if m == 'sheet' else 'EMI DUE file')

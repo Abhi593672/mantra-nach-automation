@@ -2,14 +2,14 @@
 import streamlit as st
 
 import ui
-from engine import db, nach
+from engine import access, nach
 from engine.nach import archive
 
 from . import approvals
 from .common import (
-    CHECKERS,
-    MAKERS,
     STATUS_KIND,
+    can,
+    can_decide,
     download,
     file1_frame,
     flash,
@@ -50,9 +50,9 @@ def render(user, role, go):
         st.markdown('**Files**')
         _files(run, user, role)
         _next_step(run, user, role, owner, go)
-    if status == 'PENDING' and role in CHECKERS:
-        approvals.decide(run, user)
-    if role == 'Admin' and status in ('REVIEW', 'PENDING', 'APPROVED', 'DONE'):
+    if status == 'PENDING' and can_decide(role):
+        approvals.decide(run, user, role)
+    if can(role, 'nach.run.hand_over') and status in ('REVIEW', 'PENDING', 'APPROVED', 'DONE'):
         _hand_over(run, user, owner)
     df = file1_frame(run) if status in nach.RunStatus.APPROVED_STATES else None
     if df is not None and not df.empty:
@@ -72,10 +72,13 @@ def _timeline(run, status, owner):
 def _files(run, user, role):
     rid, status = run['id'], run['status']
     files = archive.run_files(run)
+    if not can(role, 'nach.files.download'):
+        st.caption(f'{len(files)} file(s). Your role cannot download run files.')
+        return
     for label, path in files:
         download(path, label, f'rd_{label}_{rid}', rid, user, primary=label.startswith('File 1'))
     if status == 'PENDING':
-        if role in CHECKERS:
+        if can_decide(role):
             approvals.check_copy(run, user)
         st.caption('File 1 for AllCloud is released once the run is approved.')
     elif status in ('REVIEW', 'REJECTED', 'DISCARDED') and not files:
@@ -86,7 +89,7 @@ def _files(run, user, role):
 
 def _next_step(run, user, role, owner, go):
     rid, status = run['id'], run['status']
-    if status in ('APPROVED', 'DONE'):
+    if status in ('APPROVED', 'DONE') and can(role, 'nach.run.mark_uploaded'):
         if user != owner:
             st.caption(f'Only {who(owner)}, who made this run, can mark it as uploaded to AllCloud.')
         else:
@@ -99,7 +102,7 @@ def _next_step(run, user, role, owner, go):
                     st.rerun()
                 except nach.NachError as e:
                     st.error(str(e))
-    if status == 'REVIEW' and role in MAKERS and (user == owner or role == 'Admin'):
+    if status == 'REVIEW' and can(role, 'nach.run.create') and (user == owner or can(role, 'nach.drafts.all')):
         if st.button('Continue this draft', type='primary', width='stretch', key='cd_' + rid):
             st.session_state.nach_run = rid
             go('NACH · New Run')
@@ -108,11 +111,10 @@ def _next_step(run, user, role, owner, go):
 
 def _hand_over(run, user, owner):
     rid = run['id']
-    with st.expander(f'Hand this run to another Operations user (now: {who(owner)})'):
-        others = [u['username'] for u in db.rows("SELECT username FROM users WHERE active=1 AND role IN ('Operations','Admin') ORDER BY username")
-                  if u['username'] not in (owner, run.get('checker'))]
+    with st.expander(f'Hand this run to another person (now: {who(owner)})'):
+        others = [u for u in sorted(access.usernames_with('nach.run.create')) if u not in (owner, run.get('checker'))]
         if not others:
-            st.caption('No other active Operations user.')
+            st.caption('No other active member whose role can make runs.')
             return
         to = st.selectbox('Give it to', others, format_func=who, key='ho_to_' + rid)
         why = st.text_input('Reason (e.g. on leave)', key='ho_why_' + rid)

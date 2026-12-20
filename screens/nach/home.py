@@ -7,7 +7,7 @@ import ui
 from engine import db, nach
 from engine.nach import archive
 
-from .common import CHECKERS, MAKERS, RUN_PAGE, STATUS_KIND, open_run, when, who
+from .common import RUN_PAGE, STATUS_KIND, can, can_decide, open_run, when, who
 
 
 def render(user, role, go):
@@ -21,10 +21,10 @@ def render(user, role, go):
 # ------------------------------------------------------------------ waiting for you
 def _waiting_for_you(user, role, go):
     items = []
-    if role in CHECKERS:
+    if can_decide(role):
         for r in archive.find_runs(statuses=['PENDING']):
             items.append((f"<b>{ui.esc(nach.run_label(r))}</b> ({r['id']}) is waiting for your approval.", 'Open', RUN_PAGE, r['id']))
-    if role in MAKERS:
+    if can(role, 'nach.run.create'):
         for r in archive.find_runs(statuses=['REVIEW', 'APPROVED', 'DONE']):
             if nach.owner(r) != user:
                 continue      # each person sees only their own runs here

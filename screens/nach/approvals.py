@@ -9,12 +9,12 @@ import ui
 from engine import db, nach
 from engine.nach import archive, outputs
 
-from .common import CHECKERS, download, file1_frame, flash, inr, run_summary_cards, searchable_table, when, who
+from .common import can, can_decide, download, file1_frame, flash, inr, run_summary_cards, searchable_table, when, who
 
 
 def render(user, role, go):
-    if role not in CHECKERS:
-        st.info('Only a Checker or Admin can approve runs.')
+    if not can_decide(role):
+        st.info('Your role cannot approve, send back or reject runs.')
         return
     if not nach.approval_on():
         ui.banner('Approval is switched off by Admin: File 1 is released as soon as Operations creates the files.', 'none')
@@ -34,7 +34,7 @@ def render(user, role, go):
     _file1(run, user)
     _decisions(run)
     _other_files(run, user)
-    decide(run, user)
+    decide(run, user, role)
 
 
 def check_copy(run, user):
@@ -78,7 +78,7 @@ def _other_files(run, user):
         download(run.get('stored'), 'Original ICICI file', 'ap0_' + rid, rid, user)
 
 
-def decide(run, user):
+def decide(run, user, role):
     """Approve, send back (to fix and resend) or reject (closed for good). Used on Approvals and on the run's page."""
     rid = run['id']
     if user == (run.get('maker') or run['by_user']):
@@ -88,13 +88,13 @@ def decide(run, user):
         st.markdown('**Your decision**')
         comment = st.text_input('Comment (needed to send back or reject)', key='ap_c_' + rid)
         a, b, c = st.columns(3)
-        if a.button('Approve', type='primary', width='stretch', key='ap_ok_' + rid):
+        if can(role, 'nach.run.approve') and a.button('Approve', type='primary', width='stretch', key='ap_ok_' + rid):
             _act(lambda: nach.approve(rid, user), f"<b>{ui.esc(nach.run_label(run))}</b> approved. {ui.esc(who(nach.owner(run)))} "
                  'can now download File 1 and upload it into AllCloud.')
-        if b.button('Send back to fix', width='stretch', key='ap_back_' + rid):
+        if can(role, 'nach.run.send_back') and b.button('Send back to fix', width='stretch', key='ap_back_' + rid):
             _act(lambda: nach.send_back(rid, user, comment),
                  f"<b>{ui.esc(nach.run_label(run))}</b> sent back to Operations with your comment.", 'warn')
-        if c.button('Reject', width='stretch', key='ap_rej_' + rid):
+        if can(role, 'nach.run.reject') and c.button('Reject', width='stretch', key='ap_rej_' + rid):
             _act(lambda: nach.reject(rid, user, comment),
                  f"<b>{ui.esc(nach.run_label(run))}</b> rejected. Nothing from it goes to AllCloud.", 'bad')
         st.caption('Send back: Operations fixes this run and sends it again. Reject: the run is closed for good '
