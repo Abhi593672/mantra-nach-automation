@@ -23,7 +23,7 @@ for _key in ('DATABASE_URL', 'FIRST_ADMIN_EMAIL', 'FIRST_ADMIN_PASSWORD', 'BREVO
         pass  # no secrets file
 # engine reads DATABASE_URL when imported, so it comes after the secrets above
 import ui  # noqa: E402
-from engine import access, db, mail, nach, service, whatsapp  # noqa: E402
+from engine import access, db, mail, members, nach, service, whatsapp  # noqa: E402
 
 st.set_page_config(page_title='Mantra Capital – Collection Portal', page_icon='💠', layout='wide')
 ui.setup()
@@ -78,7 +78,8 @@ def go(pid):
 
 
 # ------------------------------------------------------------------ login
-def login_screen():
+def login_panel():
+    """The left half of the sign-in and invite pages; returns the right column."""
     left, gap, right = st.columns([1.1, 0.12, 1])
     with left:
         st.markdown(f'''<div class="mc-login-left"><div class="mc-logo">{ui.logo_html(40)}</div>
@@ -87,7 +88,47 @@ def login_screen():
 <div class="n"><span>2</span>Review, then a second person approves.</div>
 <div class="n"><span>3</span>Download the AllCloud file in the exact 17-column format.</div>
 <p style="font-size:12px;color:#FFFFFF;margin-top:40px">Mantra Capital Ltd · Collection Portal v1.0</p></div>''', unsafe_allow_html=True)
-    with right:
+    return right
+
+
+def invite_page(token):
+    """Opened from the invite email: the new member sets their own password, which also proves their email ID."""
+    with login_panel():
+        st.write('')
+        u, why = members.invite_for(token)
+        if not u:
+            st.subheader('Invite link')
+            st.error(why)
+        else:
+            st.subheader(f"Welcome, {u.get('full_name') or u['email']}")
+            st.caption(f"Choose your password. You will sign in with **{u['email']}** as **{u['role']}**.")
+            with st.form('invite_pw'):
+                p1 = st.text_input('Password', type='password')
+                p2 = st.text_input('Type it again', type='password')
+                st.caption('At least 10 characters, with a capital letter, a number and a symbol.')
+                if st.form_submit_button('Set password and sign in', type='primary', width='stretch'):
+                    if p1 != p2:
+                        st.error('The two passwords are not the same.')
+                    else:
+                        ok, res = members.accept_invite(token, p1)
+                        if not ok:
+                            st.error(res)
+                        else:
+                            members.joined(u)
+                            st.query_params.clear()
+                            st.session_state.clear()
+                            ok, info = db.login(u['email'], p1)
+                            if ok:
+                                start_session(info['username'], info)
+                            st.session_state.login_note = 'Password set. Sign in with your email ID and new password.'
+                            st.rerun()
+        if st.button('Go to sign in', type='tertiary'):
+            st.query_params.clear()
+            st.rerun()
+
+
+def login_screen():
+    with login_panel():
         st.write('')
         if st.session_state.get('must_change'):
             st.subheader('Set your own password')
@@ -291,6 +332,9 @@ def sign_out(reason):
     st.session_state.clear_cookie = True
 
 
+if st.query_params.get('invite'):
+    invite_page(st.query_params.get('invite'))
+    st.stop()
 resume_from_cookie()
 if 'user' in st.session_state and time.time() - st.session_state.get('last_seen', 0) > IDLE_MINUTES * 60:
     sign_out('Signed out (idle)')
@@ -780,9 +824,18 @@ elif page == 'Admin':
             def login_of(u):
                 return u.get('email') or u['username']
 
+            def status_of(u):
+                inv = members.invite_status(u['username']) if not u.get('last_login') else None
+                if not u['active']:
+                    return 'Disabled'
+                if inv:
+                    return f'{inv[0]} (sent {inv[1]})'
+                if (u.get('failed') or 0) >= db.MAX_FAILS:
+                    return 'Locked'
+                return 'Must set own password' if u.get('must_change') else 'Active'
+
             st.dataframe(pd.DataFrame([{'Name': u.get('full_name') or '', 'Email ID': u.get('email') or '(none yet: signs in as ' + u['username'] + ')',
-                                        'Role': u['role'],
-                                        'Status': 'Disabled' if not u['active'] else 'Locked' if (u.get('failed') or 0) >= db.MAX_FAILS else 'Must set own password' if u.get('must_change') else 'Active',
+                                        'Role': u['role'], 'Status': status_of(u),
                                         'Last sign-in': u.get('last_login') or 'Never'} for u in us]), hide_index=True, width='stretch')
             if st.session_state.get('user_msg'):
                 st.success(st.session_state.pop('user_msg'))
@@ -790,14 +843,27 @@ elif page == 'Admin':
             c1, c2 = st.columns(2)
             with c1.container(border=True):
                 st.markdown('**Add a member**')
-                with st.form('adduser', clear_on_submit=True):
-                    nn = st.text_input('Name')
-                    ne = st.text_input('Email ID (used to sign in)')
+                if mail.enabled():
+                    with st.form('invite', clear_on_submit=True):
+                        nn = st.text_input('Name')
+                        ne = st.text_input('Email ID (used to sign in)')
+                        nr = st.selectbox('Role', assignable_roles())
+                        st.caption(f'They get an email with a link to set their own password (works once, for {members.INVITE_HOURS} hours). '
+                                   'That also confirms the email ID is right.')
+                        if st.form_submit_button('Send invite', type='primary'):
+                            try:
+                                st.session_state.user_msg = members.invite(ne, nn, nr, user, st.session_state.get('name') or user)
+                                st.rerun()
+                            except members.InviteError as e:
+                                st.error(str(e))
+                with st.expander('Set a starting password instead (no email)', expanded=not mail.enabled()), st.form('adduser', clear_on_submit=True):
+                    nn = st.text_input('Name', key='au_name')
+                    ne = st.text_input('Email ID (used to sign in)', key='au_email')
                     p1 = st.text_input('Starting password', type='password')
                     p2 = st.text_input('Type the password again', type='password')
-                    nr = st.selectbox('Role', assignable_roles())
+                    nr = st.selectbox('Role', assignable_roles(), key='au_role')
                     st.caption(rule + ' Share it with the person yourself; they must choose their own password at first sign-in.')
-                    if st.form_submit_button('Add member', type='primary'):
+                    if st.form_submit_button('Add member'):
                         e = (ne or '').strip().lower()
                         prob = ('Enter the name.' if not (nn or '').strip()
                                 else 'Enter a valid email ID, e.g. name@mantracapital.in.' if not db.valid_email(e)
@@ -818,6 +884,22 @@ elif page == 'Admin':
                 pick = st.selectbox('Member', [''] + list(others))
                 if pick:
                     u = others[pick]
+                    inv = members.invite_status(u['username']) if not u.get('last_login') else None
+                    if inv:
+                        st.caption(f'{inv[0]}: sent {inv[1]} by {inv[2]}. They have not set a password yet.')
+                        a, b = st.columns(2)
+                        if a.button('Resend invite', width='stretch'):
+                            try:
+                                st.session_state.user_msg = members.resend(u['username'], user, st.session_state.get('name') or user)
+                                st.rerun()
+                            except members.InviteError as e:
+                                st.error(str(e))
+                        if b.button('Cancel invite', width='stretch', help='Removes this member (e.g. a wrong email ID).'):
+                            try:
+                                st.session_state.user_msg = members.cancel(u['username'], user)
+                                st.rerun()
+                            except members.InviteError as e:
+                                st.error(str(e))
                     with st.form('setrole'):
                         names = assignable_roles()
                         nr2 = st.selectbox('Role', names, index=names.index(u['role']) if u['role'] in names else 0)
