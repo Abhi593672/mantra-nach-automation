@@ -93,13 +93,15 @@ CACHE_SECONDS = 30
 
 
 def init() -> None:
-    """Create the roles table; the first time, fill it with the starting roles."""
+    """Create the roles table. The first time only, fill it with the starting roles (Admin may delete them later)."""
     with db.conn() as c:
         c.execute('CREATE TABLE IF NOT EXISTS roles(name TEXT PRIMARY KEY, description TEXT, perms TEXT, updated_by TEXT, updated_at TEXT)')
-    if not db.one('SELECT 1 AS x FROM roles'):
-        for name, (desc, perms) in DEFAULT_ROLES.items():
-            db.execute('INSERT INTO roles(name, description, perms, updated_by, updated_at) VALUES(?,?,?,?,?)',
-                       (name, desc, json.dumps(perms), 'system', db.now()))
+    if db.get_setting('roles_seeded', '') != '1':      # only the very first time: roles Admin deletes stay deleted
+        if not db.one('SELECT 1 AS x FROM roles'):
+            for name, (desc, perms) in DEFAULT_ROLES.items():
+                db.execute('INSERT INTO roles(name, description, perms, updated_by, updated_at) VALUES(?,?,?,?,?)',
+                           (name, desc, json.dumps(perms), 'system', db.now()))
+        db.set_setting('roles_seeded', '1', 'system')
     _cache.clear()
 
 

@@ -62,3 +62,11 @@ def test_a_custom_role_with_approve_permission_gets_approval_emails(monkeypatch)
     db.add_user('ops@example.com', 'Xx-12345678!', 'Operations', email='ops@example.com')
     users = access.usernames_with('nach.run.approve')
     assert 'sc@example.com' in users and 'ops@example.com' not in users
+
+
+def test_deleted_starting_roles_are_not_created_again():
+    for name in ('Operations', 'Checker', 'Accounts'):
+        db.execute("UPDATE users SET role='Admin' WHERE role=?", (name,))
+        access.delete_role(name, 'boss')
+    access.init()                                                   # e.g. the portal restarts
+    assert access.role_names() == ['Admin']
