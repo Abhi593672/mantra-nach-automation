@@ -390,7 +390,7 @@ def end_user_logins(username):
     execute('DELETE FROM login_keys WHERE username=?', (username,))
 
 # ---- "forgot password": a 6-digit code sent to the person's email ID. Only a hash of the code is stored.
-RESET_MINUTES = 15
+RESET_MINUTES = 5
 RESET_TRIES = 5          # wrong codes before that code stops working
 RESET_PER_HOUR = 3       # codes one person can ask for in an hour
 
@@ -424,11 +424,18 @@ def finish_reset(email, code, new_pw):
     bad = (False, 'The code is wrong or has expired. Ask for a new code.')
     if not u or not u['active']:
         return bad
+    given = _key_hash(u['username'] + ':' + (code or '').strip())
     r = one('SELECT * FROM reset_codes WHERE username=? AND used=0 ORDER BY created DESC', (u['username'],))
-    if not r or time.time() - r['created'] > RESET_MINUTES * 60 or r['tries'] >= RESET_TRIES:
-        return bad
-    if not secrets.compare_digest(r['code_hash'], _key_hash(u['username'] + ':' + (code or '').strip())):
-        execute('UPDATE reset_codes SET tries=tries+1 WHERE username=? AND created=?', (u['username'], r['created']))
+    if r and secrets.compare_digest(r['code_hash'], given):
+        if time.time() - r['created'] > RESET_MINUTES * 60:
+            return False, f'This code has expired (codes work for {RESET_MINUTES} minutes). Ask for a new code.'
+        if r['tries'] >= RESET_TRIES:
+            return bad
+    else:
+        if r:   # count the wrong try on the newest code (only one code is ever unused)
+            execute('UPDATE reset_codes SET tries=tries+1 WHERE username=? AND used=0', (u['username'],))
+        if one('SELECT 1 AS x FROM reset_codes WHERE username=? AND code_hash=? AND used=1', (u['username'], given)):
+            return False, 'That code was replaced by a newer one. Use the code from the newest email.'
         return bad
     prob = password_problem(new_pw)
     if prob:

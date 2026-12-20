@@ -158,3 +158,14 @@ def test_disabled_account_gets_no_code():
     _person()
     db.set_active('meera', False)
     assert db.start_reset('meera@example.com')[0] is None
+
+
+def test_old_code_says_it_was_replaced_and_wrong_tries_are_counted():
+    _person()
+    _, old = db.start_reset('meera@example.com')
+    _, new = db.start_reset('meera@example.com')
+    if old != new:
+        ok, msg = db.finish_reset('meera@example.com', old, 'New-Pass@2026')
+        assert not ok and 'replaced by a newer one' in msg
+    assert db.one('SELECT tries FROM reset_codes WHERE used=0')['tries'] == (1 if old != new else 0)
+    assert db.RESET_MINUTES == 5

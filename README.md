@@ -23,7 +23,7 @@
 Runs are named by product and collection date, e.g. **SBL · Collection 10-11-2026 · 217 rows**; output files are named
 `NACH-SBL_10-11-2026_AllCloud-Upload_19-12-2026_2041.xlsx` (product, collection date, file, made on), with the run ID inside the file.
 
-**Forgot password:** on the sign-in page, a 6-digit code is emailed (needs email set up); it works once for 15 minutes and also unlocks the account.
+**Forgot password:** on the sign-in page, a 6-digit code is emailed (needs email set up); it works once for 5 minutes and also unlocks the account.
 **UPI reconciliation** is hidden until Admin switches it on (Settings).
 
 One web app with two systems (pick in the sidebar):
