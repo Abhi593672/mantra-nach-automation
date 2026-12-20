@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS audit(at TEXT, username TEXT, session_id TEXT, action
 CREATE TABLE IF NOT EXISTS stored_files(path TEXT PRIMARY KEY, data BLOB, at TEXT);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT, by_user TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS login_keys(key_hash TEXT PRIMARY KEY, username TEXT, created REAL, last_seen REAL, page TEXT);
+CREATE TABLE IF NOT EXISTS invites(username TEXT, token_hash TEXT, created REAL, used INTEGER DEFAULT 0, by_user TEXT);
 CREATE TABLE IF NOT EXISTS reset_codes(username TEXT, code_hash TEXT, created REAL, tries INTEGER DEFAULT 0, used INTEGER DEFAULT 0);
 """
 DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
@@ -291,6 +292,10 @@ def login(login_id, pw):
     username = r['username']
     if not r['active']:
         return False, dict(error='This account is disabled. Contact Admin.')
+    from .members import invite_status  # invites live in members.py
+    if invite_status(username) and not r.get('last_login'):
+        return False, dict(error='This account is waiting for its owner to set a password. Open the invite link in your email '
+                                 '(check Spam), or ask Admin to send a new invite.')
     fails = r.get('failed') or 0
     if fails >= MAX_FAILS:
         return False, dict(error=f'This account is locked after {MAX_FAILS} wrong attempts. Ask Admin to reset the password.')
@@ -442,6 +447,7 @@ def finish_reset(email, code, new_pw):
     if prob:
         return False, prob
     execute('UPDATE reset_codes SET used=1 WHERE username=?', (u['username'],))
+    execute('UPDATE invites SET used=1 WHERE username=? AND used=0', (u['username'],))   # the code proves the email too
     set_password(u['username'], new_pw, must_change=0)      # also clears the wrong-password lock
     return True, u['username']
 
