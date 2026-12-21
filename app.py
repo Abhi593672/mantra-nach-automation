@@ -24,6 +24,7 @@ for _key in ('DATABASE_URL', 'FIRST_ADMIN_EMAIL', 'FIRST_ADMIN_PASSWORD', 'BREVO
 # engine reads DATABASE_URL when imported, so it comes after the secrets above
 import ui  # noqa: E402
 from engine import access, db, mail, members, nach, service, whatsapp  # noqa: E402
+from engine.nach import notify as nach_notify  # noqa: E402
 
 st.set_page_config(page_title='Mantra Capital – Collection Portal', page_icon='💠', layout='wide')
 ui.setup()
@@ -145,6 +146,7 @@ def login_screen():
                     else:
                         db.set_password(u, p1, must_change=0)
                         db.audit(u, '', 'Password changed at sign-in')
+                        db.notice('password_changed', u, 'sign-in')
                         info = st.session_state.pop('pending_login')
                         st.session_state.pop('must_change'); st.session_state.pop('tmp_pw', None)
                         start_session(u, info)
@@ -353,6 +355,9 @@ if not st.session_state.pop('auto_refresh', False):   # an automatic refresh is 
     st.session_state.last_seen = time.time()
     st.session_state.user_active = True
 user, role = st.session_state.user, st.session_state.role
+if not st.session_state.get('reminder_checked'):     # once per visit: the first visit of the day sends the approval reminder
+    st.session_state.reminder_checked = True
+    nach_notify.safely(nach_notify.daily_reminder)
 
 
 def allowed(k):
@@ -472,13 +477,21 @@ def _email_settings(user):
     """Admin: email notices through Brevo (key and sender live in the hosting secrets)."""
     st.markdown('**Email notices**')
     st.caption('Status: ' + mail.status_text())
-    st.caption('Sent automatically: Checkers when a run waits for approval · the maker when it is approved or sent back · '
-               'the new owner when Admin hands a run over. Every email is in the log.')
+    st.caption('Invites and password codes are always sent. Choose below which other notices go out. Every email is in the log.')
     if mail.configured():
         on = mail.switched_on()
         new_on = st.toggle('Send email notices', value=on)
         if new_on != on:
             db.set_setting('email_on', 'on' if new_on else 'off', user); st.rerun()
+    with st.expander('Which notices to send'):
+        for group, items in mail.NOTICES:
+            st.markdown(f'<div class="mc-kicker" style="margin-top:8px">{ui.esc(group)}</div>', unsafe_allow_html=True)
+            for k, label in items:
+                was = mail.notice_on(k)
+                if st.checkbox(label, value=was, key='ntc_' + k) != was:
+                    db.set_setting('notice_' + k, 'off' if was else 'on', user)
+                    db.audit(user, '', 'Notice switched ' + ('off' if was else 'on'), label)
+                    st.rerun()
     with st.form('email_link'):
         url = st.text_input('Portal link put in each email', value=mail.portal_url(), placeholder='https://mantra-nach-upi.streamlit.app/')
         if st.form_submit_button('Save link') and url.strip() != mail.portal_url():
@@ -856,27 +869,30 @@ elif page == 'Admin':
                                 st.rerun()
                             except members.InviteError as e:
                                 st.error(str(e))
-                with st.expander('Set a starting password instead (no email)', expanded=not mail.enabled()), st.form('adduser', clear_on_submit=True):
-                    nn = st.text_input('Name', key='au_name')
-                    ne = st.text_input('Email ID (used to sign in)', key='au_email')
-                    p1 = st.text_input('Starting password', type='password')
-                    p2 = st.text_input('Type the password again', type='password')
-                    nr = st.selectbox('Role', assignable_roles(), key='au_role')
-                    st.caption(rule + ' Share it with the person yourself; they must choose their own password at first sign-in.')
-                    if st.form_submit_button('Add member'):
-                        e = (ne or '').strip().lower()
-                        prob = ('Enter the name.' if not (nn or '').strip()
-                                else 'Enter a valid email ID, e.g. name@mantracapital.in.' if not db.valid_email(e)
-                                else 'This email ID is already used by another member.' if db.email_taken(e)
-                                else 'The two passwords are not the same.' if p1 != p2
-                                else db.password_problem(p1))
-                        if prob:
-                            st.error(prob)
-                        else:
-                            db.add_user(e, p1, nr, full_name=nn.strip(), must_change=1, email=e)
-                            db.audit(user, '', 'Member added', f'{nn.strip()} <{e}> ({nr})')
-                            st.session_state.user_msg = f'{nn.strip()} added as {nr}. They sign in with {e} and the starting password, then set their own.'
-                            st.rerun()
+                if mail.enabled():
+                    st.caption('Setting a starting password is only offered when email is off (Settings → Email notices).')
+                else:
+                    with st.expander('Set a starting password instead (no email)', expanded=True), st.form('adduser', clear_on_submit=True):
+                        nn = st.text_input('Name', key='au_name')
+                        ne = st.text_input('Email ID (used to sign in)', key='au_email')
+                        p1 = st.text_input('Starting password', type='password')
+                        p2 = st.text_input('Type the password again', type='password')
+                        nr = st.selectbox('Role', assignable_roles(), key='au_role')
+                        st.caption(rule + ' Share it with the person yourself; they must choose their own password at first sign-in.')
+                        if st.form_submit_button('Add member'):
+                            e = (ne or '').strip().lower()
+                            prob = ('Enter the name.' if not (nn or '').strip()
+                                    else 'Enter a valid email ID, e.g. name@mantracapital.in.' if not db.valid_email(e)
+                                    else 'This email ID is already used by another member.' if db.email_taken(e)
+                                    else 'The two passwords are not the same.' if p1 != p2
+                                    else db.password_problem(p1))
+                            if prob:
+                                st.error(prob)
+                            else:
+                                db.add_user(e, p1, nr, full_name=nn.strip(), must_change=1, email=e)
+                                db.audit(user, '', 'Member added', f'{nn.strip()} <{e}> ({nr})')
+                                st.session_state.user_msg = f'{nn.strip()} added as {nr}. They sign in with {e} and the starting password, then set their own.'
+                                st.rerun()
             with c2.container(border=True):
                 st.markdown('**Change a member**')
                 others = {f"{u.get('full_name') or u['username']}  ·  {login_of(u)}  ·  {u['role']}": u for u in us
@@ -920,7 +936,7 @@ elif page == 'Admin':
                             if prob:
                                 st.error(prob)
                             else:
-                                db.reset_password(u['username'], r1); db.audit(user, '', 'Password reset', login_of(u))
+                                db.reset_password(u['username'], r1); db.audit(user, '', 'Password reset', login_of(u)); db.notice('password_changed', u['username'], 'admin')
                                 st.session_state.user_msg = f'New starting password set for {login_of(u)}. They must choose their own at the next sign-in.'
                                 st.rerun()
                     with st.form('setmail'):
@@ -939,6 +955,7 @@ elif page == 'Admin':
                         st.caption('This is the only active Admin, so it cannot be disabled.')
                     elif st.button('Disable member' if u['active'] else 'Enable member', width='stretch'):
                         db.set_active(u['username'], not u['active'])
+                        db.notice('disabled', u['username'], user, not u['active'])
                         db.audit(user, '', 'User disabled' if u['active'] else 'User enabled', login_of(u)); st.rerun()
     if t2 is not None:
         with t2:
