@@ -302,6 +302,7 @@ def login(login_id, pw):
     if _hash(pw, r['salt']) != r['pw_hash']:
         fails += 1
         execute('UPDATE users SET failed=? WHERE username=?', (fails, username))
+        notice('login_failed', username, fails, MAX_FAILS)
         if fails >= MAX_FAILS:
             return False, dict(error='This account is now locked. Ask Admin to reset the password.')
         left = MAX_FAILS - fails
@@ -328,6 +329,15 @@ def set_password(username, pw, must_change=0):
 
 def temp_password():
     return 'Tmp@' + secrets.token_hex(4) + 'X9'
+
+
+def notice(name, *args):
+    """Send an account email (engine/members.py). Email must never stop a sign-in or a password change."""
+    try:
+        from . import members
+        getattr(members, name)(*args)
+    except Exception:
+        pass
 
 
 def reset_password(username, pw=None):
@@ -449,6 +459,7 @@ def finish_reset(email, code, new_pw):
     execute('UPDATE reset_codes SET used=1 WHERE username=?', (u['username'],))
     execute('UPDATE invites SET used=1 WHERE username=? AND used=0', (u['username'],))   # the code proves the email too
     set_password(u['username'], new_pw, must_change=0)      # also clears the wrong-password lock
+    notice('password_changed', u['username'], 'reset code')
     return True, u['username']
 
 

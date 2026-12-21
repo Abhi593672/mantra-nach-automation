@@ -192,6 +192,7 @@ def approve(rid: str, user: str) -> None:
     _changed()
     if user != APPROVAL_OFF_USER:
         notify.safely(notify.approved, run, owner(run), user)
+        notify.safely(notify.decided, run, user, 'approved')
 
 
 def send_back(rid: str, user: str, comment: str) -> None:
@@ -210,6 +211,7 @@ def send_back(rid: str, user: str, comment: str) -> None:
     db.audit(user, rid, 'NACH run sent back', comment.strip())
     _changed()
     notify.safely(notify.sent_back, run, owner(run), user, comment.strip())
+    notify.safely(notify.decided, run, user, 'sent back for changes')
 
 
 def reject(rid: str, user: str, reason: str) -> None:
@@ -227,6 +229,7 @@ def reject(rid: str, user: str, reason: str) -> None:
     db.audit(user, rid, 'NACH run rejected', reason.strip())
     _changed()
     notify.safely(notify.rejected, run, owner(run), user, reason.strip())
+    notify.safely(notify.decided, run, user, 'rejected')
 
 
 def _coll_for_name(run: dict) -> str:
@@ -269,6 +272,7 @@ def mark_uploaded(rid: str, user: str) -> None:
         'UPDATE nach_runs SET status=?, uploaded_by=?, uploaded_at=? WHERE id=?', (RunStatus.UPLOADED, user, db.now(), rid)
     )
     db.audit(user, rid, 'Marked as uploaded to AllCloud', '')
+    notify.safely(notify.done, run, user)
     _changed()
 
 
@@ -304,6 +308,7 @@ def discard(rid: str, user: str, is_admin: bool, reason: str) -> None:
         raise NachError('Write why the draft is discarded.')
     db.execute('UPDATE nach_runs SET status=?, closed_by=?, closed_at=? WHERE id=?', (RunStatus.DISCARDED, user, db.now(), rid))
     db.audit(user, rid, 'NACH draft discarded', reason.strip())
+    notify.safely(notify.discarded, run, user, reason.strip())
     _changed()
 
 

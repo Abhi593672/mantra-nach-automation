@@ -225,3 +225,5 @@ def set_member_role(username: str, role: str, by: str) -> None:
             raise RoleError('This is the only active Admin. Make another member Admin first.')
     db.execute('UPDATE users SET role=? WHERE username=?', (role, username))
     db.audit(by, '', 'Member role changed', f"{username}: {u['role']} -> {role}")
+    if role != u['role']:
+        db.notice('role_changed', username, u['role'], role, by)
