@@ -22,8 +22,36 @@ import urllib.request
 from . import db
 
 API_URL = 'https://api.brevo.com/v3/smtp/email'
+
+# Every kind of notice, for Admin's on/off switches (Settings). Invites and password codes are not listed: they are
+# always sent, because without them nobody could join or get back in.
+NOTICES = [
+    ('NACH runs', [
+        ('nach.waiting', 'Run sent for approval → everyone who can approve'),
+        ('nach.reminder', 'Daily reminder: runs waiting over 24 hours → everyone who can approve'),
+        ('nach.decided', 'Another Checker already decided a run → the other Checkers'),
+        ('nach.approved', 'Run approved → its maker'),
+        ('nach.sent_back', 'Run sent back with comments → its maker'),
+        ('nach.rejected', 'Run rejected with the reason → its maker'),
+        ('nach.done', 'Run marked uploaded to AllCloud → the Checker who approved it and Admins'),
+        ('nach.discarded', 'A sent-back run was discarded → the Checker who sent it back'),
+        ('nach.handed_over', 'Run handed over → the new owner'),
+    ]),
+    ('Accounts', [
+        ('acct.joined', 'Invited member joined → the Admin who invited them'),
+        ('acct.role_changed', 'Role changed → the member'),
+        ('acct.password_changed', 'Password changed → the member'),
+        ('acct.failed_logins', '3 wrong passwords → the member; account locked → the member and Admins'),
+        ('acct.disabled', 'Member disabled → the member and Admins'),
+    ]),
+]
+NOTICE_LABEL = {k: label for _, items in NOTICES for k, label in items}
 TIMEOUT = 10  # seconds
 BRAND = '#006668'
+
+
+def notice_on(kind: str) -> bool:
+    return not kind or kind not in NOTICE_LABEL or db.get_setting('notice_' + kind, 'on') != 'off'
 
 
 def configured() -> bool:
@@ -91,7 +119,8 @@ def _post(to: list[str], subject: str, html_body: str) -> tuple[bool, str]:
         return False, f'Could not reach Brevo: {e.__class__.__name__}'
 
 
-def send(to, subject: str, html_body: str, user: str = 'system', ref: str = '', wait: bool = False) -> tuple[bool, str]:
+def send(to, subject: str, html_body: str, user: str = 'system', ref: str = '', wait: bool = False,
+         kind: str = '') -> tuple[bool, str]:
     """Send one email to the addresses in `to`. Never raises.
     By default it is sent in the background so the screen does not wait; wait=True returns Brevo's answer (test button)."""
     to = sorted({(e or '').strip().lower() for e in (to or []) if db.valid_email(e)})
@@ -101,6 +130,8 @@ def send(to, subject: str, html_body: str, user: str = 'system', ref: str = '', 
         return False, 'Email is not set up (BREVO_API_KEY / MAIL_FROM missing).'
     if not switched_on():
         return False, 'Email is switched off by Admin.'
+    if not notice_on(kind):
+        return False, 'This notice is switched off by Admin.'
 
     result = {}
 
@@ -117,6 +148,10 @@ def send(to, subject: str, html_body: str, user: str = 'system', ref: str = '', 
         return result['r']
     threading.Thread(target=go, daemon=True).start()
     return True, 'Sending.'
+
+
+def admin_emails(but=()) -> list[str]:
+    return [e for e in emails_of(roles=('Admin',)) if e not in emails_of(usernames=tuple(but))]
 
 
 def emails_of(usernames=(), roles=()) -> list[str]:
