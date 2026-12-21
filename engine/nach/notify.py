@@ -41,12 +41,25 @@ def _send(to, subject, title, lines, by, run, kind):
 
 
 def waiting_for_approval(run: dict, maker: str) -> None:
+    from .runs import get_run
     label = _label(run)
-    _send(mail.emails_of(usernames=_approvers(but=(maker,))), f'Waiting for your approval: {label}',
-          'A NACH run is waiting for your approval', [
-              f'<b>{escape(label)}</b> ({run["id"]}) was sent for approval by <b>{escape(_who(maker))}</b>.',
+    empty = not (get_run(run['id']).get('summary') or {}).get('Rows ready for AllCloud')
+    _send(mail.emails_of(usernames=_approvers(but=(maker,))),
+          f"{'Review only (0 rows for AllCloud)' if empty else 'Waiting for your approval'}: {label}",
+          'A NACH run is waiting for your review' if empty else 'A NACH run is waiting for your approval', [
+              f'<b>{escape(label)}</b> ({run["id"]}) was sent by <b>{escape(_who(maker))}</b>.',
+              ('<b>File 1 is empty: nothing in this file can go to AllCloud.</b> Open <b>Approvals</b>, check why '
+               '(LAN not found, not paid…), then approve to confirm, send it back, or reject it.') if empty else
               'Open <b>Approvals</b>, check the full File 1, then approve it, send it back for changes, or reject it.',
           ], maker, run, 'nach.waiting')
+
+
+def checked_empty(run: dict, owner: str, checker: str) -> None:
+    label = _label(run)
+    _send(mail.emails_of(usernames=(owner,)), f'Checked, nothing for AllCloud: {label}', 'Your review-only run was checked', [
+        f'<b>{escape(_who(checker))}</b> checked <b>{escape(label)}</b> ({run["id"]}) and confirmed nothing goes to AllCloud.',
+        'The run is closed. There is no File 1 to upload.',
+    ], checker, run, 'nach.approved')
 
 
 def decided(run: dict, checker: str, what: str) -> None:

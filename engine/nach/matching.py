@@ -112,6 +112,36 @@ def unmatched(rows: list) -> list:
     return [r for r in rows if r['match'] != Match.MATCHED]
 
 
+def file1_breakdown(rows: list, master_lans: int) -> dict:
+    """Why rows are (not) in File 1, for the box shown when File 1 is empty or small. Every row is in one line."""
+    def amt(rs):
+        return round(sum(float(r.get('amount') or 0) for r in rs), 2)
+    groups = {'ready': [], 'no_lan': [], 'not_paid': [], 'already': [], 'other': []}
+    for r in rows:
+        if in_file1(r):
+            groups['ready'].append(r)
+        elif not r['success']:
+            groups['not_paid'].append(r)
+        elif r['match'] != Match.MATCHED:
+            groups['no_lan'].append(r)
+        elif 'Already in File 1' in (r.get('dup_reason') or ''):
+            groups['already'].append(r)
+        else:
+            groups['other'].append(r)          # duplicates left out, bad amount or date, ...
+    out = {k: (len(v), amt(v)) for k, v in groups.items()}
+    if not groups['ready'] and groups['no_lan']:
+        out['why'] = ('The LAN master is empty (0 LANs), so no UMRN can find its LAN. Upload the LAN master first, '
+                      'then upload this ICICI file again.' if not master_lans else
+                      f"{len(groups['no_lan'])} paid row(s) have UMRNs that are not in the LAN master. Download the unmatched "
+                      'UMRNs (File 3), add their LANs on LAN master, then upload this ICICI file again.')
+    elif not groups['ready'] and groups['already'] and not groups['no_lan']:
+        out['why'] = 'Every paid row with a LAN is already in AllCloud from an earlier run.'
+    elif not groups['ready']:
+        out['why'] = 'No row in this file was paid (code 00), so nothing goes to AllCloud.'
+    out['total'] = (len(rows), amt(rows))
+    return out
+
+
 def needs_manual_check(r: dict) -> bool:
     return any(p.startswith(CHECK_MANUALLY) for p in r['problems'])
 

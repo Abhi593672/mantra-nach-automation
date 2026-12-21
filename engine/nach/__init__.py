@@ -45,6 +45,7 @@ from .rules import (
 from .runs import (
     analyse,
     approve,
+    breakdown,
     collection_text,
     discard,
     export_not_found,
@@ -105,6 +106,7 @@ __all__ = [
     'not_going',
     'pending_duplicates',
     'read_master_file',
+    'breakdown',
     'reject',
     'runs_with_status',
     'send_back',

@@ -136,9 +136,10 @@ def pending_duplicates(rid: str) -> list:
     return [r for r in get_run(rid)['rows'] if r['dup_group'] and r['ok_for_file1']]
 
 
-def generate(rid: str, decisions: dict, user: str):
+def generate(rid: str, decisions: dict, user: str, review_only: bool = False):
     """Maker step: apply the duplicate decisions, create the three files and send the run for approval.
-    With approval switched off by Admin, File 1 is released straight away."""
+    With approval switched off by Admin, File 1 is released straight away.
+    review_only: File 1 is empty and the maker sends the run anyway, so a Checker confirms nothing was missed."""
     run = get_run(rid)
     if run['status'] != RunStatus.REVIEW:
         raise NachError('This run was already sent for approval. Upload the ICICI file again to create a new run.')
@@ -147,9 +148,9 @@ def generate(rid: str, decisions: dict, user: str):
         if r['dup_group'] and r['ok_for_file1']:
             r['decision'] = decisions.get(str(r['n']), decisions.get(r['n'], r.get('decision', 'Exclude')))
             r['decided'] = True
-    if not any(in_file1(r) for r in rows):
+    if not any(in_file1(r) for r in rows) and not review_only:
         raise NachError('Nothing to send: File 1 would be empty (no collected row with a LAN is left). '
-                        'Fix the rows on LAN master and upload again, or discard this draft.')
+                        'Send it for review instead, fix the rows on LAN master and upload again, or discard this draft.')
     files = outputs.write_all(rows, folder('runs', rid), rid, run.get('product') or '', _coll_for_name(run))
     for p in files:
         db.store_file(p)
@@ -159,7 +160,8 @@ def generate(rid: str, decisions: dict, user: str):
         'UPDATE nach_runs SET status=?, rows=?, summary=?, decisions=?, files=?, done_at=?, maker=?, owner=?, comment=NULL WHERE id=?',
         (RunStatus.PENDING, json.dumps(rows), json.dumps(sm), json.dumps(dec), json.dumps(files), db.now(), user, user, rid),
     )
-    db.audit(user, rid, 'NACH run sent for approval' if approval_on() else 'NACH files created', sm)
+    db.audit(user, rid, ('NACH run sent for review (no File 1)' if not sm['Rows ready for AllCloud'] else 'NACH run sent for approval')
+             if approval_on() else 'NACH files created', sm)
     _changed()
     if not approval_on():
         approve(rid, APPROVAL_OFF_USER)
@@ -187,6 +189,15 @@ def approve(rid: str, user: str) -> None:
         'INSERT INTO nach_uploaded VALUES(?,?,?,?,?,?)',
         [(r['txn'], rid, r['lan'], r['amount'], r['date'], db.now()) for r in f1 if r['txn']],
     )
+    if not f1:    # a review-only run: checked, nothing goes to AllCloud, so it is closed here
+        db.execute('UPDATE nach_runs SET status=?, checker=?, approved_at=?, closed_by=?, closed_at=? WHERE id=?',
+                   (RunStatus.CHECKED, user, db.now(), user, db.now(), rid))
+        db.audit(user, rid, 'NACH run checked, nothing for AllCloud', 'File 1 empty')
+        _changed()
+        if user != APPROVAL_OFF_USER:
+            notify.safely(notify.checked_empty, run, owner(run), user)
+            notify.safely(notify.decided, run, user, 'checked (nothing for AllCloud)')
+        return
     db.execute('UPDATE nach_runs SET status=?, checker=?, approved_at=? WHERE id=?', (RunStatus.APPROVED, user, db.now(), rid))
     db.audit(user, rid, 'NACH run approved', f'{len(f1)} rows for AllCloud')
     _changed()
@@ -212,6 +223,13 @@ def send_back(rid: str, user: str, comment: str) -> None:
     _changed()
     notify.safely(notify.sent_back, run, owner(run), user, comment.strip())
     notify.safely(notify.decided, run, user, 'sent back for changes')
+
+
+def breakdown(rows: list) -> dict:
+    """Why rows are (not) in File 1, with the size of the LAN master (see matching.file1_breakdown)."""
+    from .matching import file1_breakdown
+    n = (db.one('SELECT COUNT(*) AS n FROM nach_master') or {}).get('n', 0)
+    return file1_breakdown(rows, n)
 
 
 def reject(rid: str, user: str, reason: str) -> None:

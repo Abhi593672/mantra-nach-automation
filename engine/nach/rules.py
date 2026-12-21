@@ -123,6 +123,7 @@ class RunStatus:
     DONE = 'DONE'  # older name of APPROVED (kept for old runs)
     UPLOADED = 'UPLOADED'  # marked as uploaded to AllCloud
     DISCARDED = 'DISCARDED'  # a draft thrown away by its maker or Admin (kept for the record)
+    CHECKED = 'CHECKED'  # reviewed by the Checker with File 1 empty: nothing for AllCloud, closed
     REJECTED = 'REJECTED'  # closed for good by the Checker; the file may be uploaded again as a new run
 
     APPROVED_STATES = (APPROVED, DONE, UPLOADED)
@@ -136,6 +137,7 @@ STATUS_TEXT = {
     RunStatus.UPLOADED: 'Uploaded to AllCloud',
     RunStatus.DISCARDED: 'Discarded',
     RunStatus.REJECTED: 'Rejected',
+    RunStatus.CHECKED: 'Checked, nothing for AllCloud',
 }
 
 
