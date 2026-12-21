@@ -31,6 +31,14 @@ Runs are named by product and collection date, e.g. **SBL · Collection 10-11-20
 *Invited* / *Invite expired* until then, with **Resend invite** and **Cancel invite**; the Admin who invited is emailed when they
 join. Without email, Admin can still set a starting password instead. The portal link must be set in Settings → Email notices.
 
+**Email notices** (Admin → Settings → Email notices → *Which notices to send*, each can be switched off; invites and
+password codes are always sent): run sent for approval → approvers · daily reminder for runs waiting over 24 h → approvers ·
+already decided → the other approvers · approved / changes needed / rejected → the maker · run completed (uploaded to AllCloud)
+→ the Checker who approved it and Admins · sent-back run discarded → that Checker · handed over → the new owner · member joined
+→ the Admin who invited · role changed, password changed, 3 wrong passwords, account locked, access removed → the member
+(locked and disabled also → Admins). The list is `NOTICES` in `engine/mail.py`; NACH emails are in `engine/nach/notify.py`,
+account emails in `engine/members.py`. The starting-password option is offered only when email is off.
+
 **Roles & permissions (Admin → Members, roles & settings):** Admin creates roles (e.g. Operations, Checker, Team Lead) and ticks
 which screens and actions each role has; members get one role each. **Admin** is a fixed full-access role and one active Admin
 always remains. The list of screens and actions is `engine/access.py` (CATALOG): a new screen or feature is one line there and
