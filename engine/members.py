@@ -64,6 +64,7 @@ def accept_invite(token, pw):
         return False, prob
     db.execute('UPDATE invites SET used=1 WHERE username=?', (u['username'],))
     db.set_password(u['username'], pw, must_change=0)
+    password_changed(u['username'], 'invite')
     return True, u
 
 
@@ -141,6 +142,74 @@ def cancel(username: str, by: str) -> str:
     return f'Invite for {username} cancelled and the member removed.'
 
 
+def _person(username: str) -> dict:
+    return db.one('SELECT username, full_name, email, role, active FROM users WHERE username=?', (username,)) or {}
+
+
+def _name(u: dict) -> str:
+    return u.get('full_name') or u.get('email') or u.get('username') or ''
+
+
+def _who(username: str) -> str:
+    return _name(_person(username)) or username
+
+
+def role_changed(username: str, old: str, new: str, by: str) -> None:
+    u = _person(username)
+    mail.send(mail.emails_of(usernames=(username,)), f'Your role is now {new}', mail.page('Your role was changed', [
+        f'Hello {escape(_name(u))},',
+        f'<b>{escape(_who(by))}</b> changed your role from <b>{escape(old)}</b> to <b>{escape(new)}</b>.',
+        'What you can see and do in the portal has changed with it. Questions? Contact Admin.',
+    ], 'Open the portal'), by, '', kind='acct.role_changed')
+
+
+def password_changed(username: str, how: str) -> None:
+    """how: 'reset code', 'invite', 'sign-in', 'admin' (Admin set a temporary one)."""
+    u = _person(username)
+    what = {'admin': 'Admin set a temporary password for your account. You will choose your own at the next sign-in.',
+            'invite': 'You set your password and joined the portal.'}.get(how, 'Your password was changed.')
+    mail.send(mail.emails_of(usernames=(username,)), 'Your Collection Portal password was changed', mail.page('Password changed', [
+        f'Hello {escape(_name(u))},', f'{escape(what)} ({db.now()[:16]})',
+        'If this was not you, contact Admin straight away.',
+    ], 'Open the portal'), username, '', kind='acct.password_changed')
+
+
+def login_failed(username: str, fails: int, max_fails: int) -> None:
+    """Warn the person at 3 wrong passwords; when the account locks, tell them and the Admins."""
+    u = _person(username)
+    if fails == 3 and fails < max_fails:
+        mail.send(mail.emails_of(usernames=(username,)), 'Wrong password tried 3 times on your account', mail.page(
+            '3 wrong sign-in attempts', [
+                f'Hello {escape(_name(u))},',
+                f'Someone typed a wrong password for your account 3 times ({db.now()[:16]}). '
+                f'After {max_fails - fails} more wrong tries the account locks.',
+                'If this was you, use <b>Forgot password?</b> on the sign-in page. If not, contact Admin.',
+            ], 'Open the portal'), username, '', kind='acct.failed_logins')
+    elif fails == max_fails:
+        mail.send(mail.emails_of(usernames=(username,)), 'Your Collection Portal account is locked', mail.page('Account locked', [
+            f'Hello {escape(_name(u))},',
+            f'Your account was locked after {max_fails} wrong passwords ({db.now()[:16]}).',
+            'Use <b>Forgot password?</b> on the sign-in page to unlock it, or ask Admin.',
+        ], 'Open the portal'), username, '', kind='acct.failed_logins')
+        mail.send(mail.admin_emails(but=(username,)), f'Account locked: {_name(u)}', mail.page('A member’s account is locked', [
+            f'<b>{escape(_name(u))}</b> ({escape(u.get("email") or "")}) was locked after {max_fails} wrong passwords at {db.now()[:16]}.',
+            'They can unlock it with Forgot password, or you can reset their password on Members.',
+        ], 'Open the portal'), username, '', kind='acct.failed_logins')
+
+
+def disabled(username: str, by: str, now_active: bool) -> None:
+    u = _person(username)
+    if now_active:
+        return
+    mail.send([u.get('email')], 'Your Collection Portal access was removed',   # (no longer active, so by address)
+              mail.page('Access removed', [f'Hello {escape(_name(u))},',
+                                           f'{escape(_who(by))} disabled your account, so you can no longer sign in. '
+                                           'Contact Admin if this is a mistake.']), by, '', kind='acct.disabled')
+    mail.send(mail.admin_emails(but=(by,)), f'Member disabled: {_name(u)}', mail.page('A member was disabled', [
+        f'<b>{escape(_who(by))}</b> disabled <b>{escape(_name(u))}</b> ({escape(u.get("email") or "")}, {escape(u.get("role") or "")}).',
+    ], 'Open the portal'), by, '', kind='acct.disabled')
+
+
 def joined(user: dict) -> None:
     """After the person sets their password: log it and tell the Admin who invited them."""
     db.audit(user['username'], '', 'Member joined (invite accepted)', user.get('email') or '')
@@ -150,4 +219,4 @@ def joined(user: dict) -> None:
                   mail.page('A member has joined', [
                       f"<b>{escape(user.get('full_name') or user['username'])}</b> ({escape(user.get('email') or '')}) set their "
                       f"password and can now sign in as <b>{escape(user.get('role') or '')}</b>."], 'Open the portal'),
-                  user['username'], '')
+                  user['username'], '', kind='acct.joined')
