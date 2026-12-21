@@ -357,7 +357,10 @@ if not st.session_state.pop('auto_refresh', False):   # an automatic refresh is 
 user, role = st.session_state.user, st.session_state.role
 if not st.session_state.get('reminder_checked'):     # once per visit: the first visit of the day sends the approval reminder
     st.session_state.reminder_checked = True
-    nach_notify.safely(nach_notify.daily_reminder)
+    try:                                              # a reminder must never stop the page
+        nach_notify.daily_reminder()
+    except Exception:
+        pass
 
 
 def allowed(k):
