@@ -16,7 +16,7 @@ DECIDE = ('nach.run.approve', 'nach.run.send_back', 'nach.run.reject')   # any o
 def can_decide(role):
     return any(can(role, p) for p in DECIDE)
 
-STATUS_KIND = {'REVIEW': 'info', 'PENDING': 'warn', 'APPROVED': 'good', 'DONE': 'good', 'UPLOADED': 'good', 'DISCARDED': 'none',
+STATUS_KIND = {'CHECKED': 'good', 'REVIEW': 'info', 'PENDING': 'warn', 'APPROVED': 'good', 'DONE': 'good', 'UPLOADED': 'good', 'DISCARDED': 'none',
                'REJECTED': 'bad'}
 RUN_PAGE = 'NACH · Run'
 
@@ -123,3 +123,27 @@ def open_run(rid, go):
     st.session_state.runs_table_n = st.session_state.get('runs_table_n', 0) + 1   # forget the clicked row in the list
     go(RUN_PAGE)
     st.rerun()
+
+
+def empty_file1_box(run, user=None, with_download=True):
+    """When File 1 is empty: how many rows fell where, why, and the next step. Returns True if File 1 is empty."""
+    b = nach.breakdown(run['rows'])
+    if b['ready'][0]:
+        return False
+    total = b['total'][0]
+    lines = [('Paid (00) but LAN not found in LAN master', b['no_lan']), ('Not paid (e.g. 04 Balance insufficient)', b['not_paid']),
+             ('Already in AllCloud (earlier run)', b['already']), ('Left out (duplicates, bad amount or date)', b['other'])]
+    rows_html = ''.join(f'<tr><td>{ui.esc(t)}</td><td style="text-align:right">{n}</td><td style="text-align:right">{inr(a) if a else "—"}</td></tr>'
+                        for t, (n, a) in lines if n)
+    ui.banner(f'<b>File 1 is empty: 0 of {total} rows can go to AllCloud.</b>'
+              f'<table style="margin:8px 0;border-collapse:collapse;min-width:60%">'
+              f'<tr><th style="text-align:left">Where the rows went</th><th style="text-align:right">Rows</th><th style="text-align:right">Amount</th></tr>'
+              f'{rows_html}<tr><td><b>Ready for File 1</b></td><td style="text-align:right"><b>0</b></td><td style="text-align:right"><b>₹ 0</b></td></tr></table>'
+              f"<b>Why:</b> {ui.esc(b.get('why', ''))}", 'warn')
+    if with_download and b['no_lan'][0]:
+        p = os.path.join(tempfile.mkdtemp(), f"Unmatched-UMRN_{run['id']}.xlsx")
+        from engine.nach import outputs
+        outputs.file3_unmatched(run['rows'], p)
+        download(p, f"Download the unmatched UMRNs ({nach.unmatched_count(run['rows'])} rows)",
+                 'umrn_' + run['id'], run['id'], user or '')
+    return True

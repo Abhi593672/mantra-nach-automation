@@ -9,7 +9,7 @@ import ui
 from engine import nach
 from engine.nach import archive
 
-from .common import can, download, flash, open_run, run_summary_cards, save_upload, searchable_table, when, who
+from .common import can, download, empty_file1_box, flash, open_run, run_summary_cards, save_upload, searchable_table, when, who
 
 HELD_GROUPS = {'nf': 'LAN not found', 'check': 'Check manually', 'bad': 'Bad amount or date', 'dup': 'Repeated in this file',
                'fail': 'Not paid (failed)'}
@@ -134,12 +134,27 @@ def _review(run, user, role, go):
         ui.banner(f"Sent back by the Checker: “{ui.esc(run['comment'])}”", 'bad')
     decisions = _repeats_in_this_file(rows, rid)
     sm = run_summary_cards(rows)
+    empty_file1_box(run, user, with_download=False)   # the unmatched list download is just below
     _already_in_allcloud(rows)
     _held_back(rows, rid, user)
     with st.container(border=True):
         if not sm['Rows ready for AllCloud']:
-            ui.banner('Nothing to send: no collected row with a LAN is left for File 1. '
-                      'Add missing LANs on <b>LAN master</b> and upload the file again, or discard this draft.', 'warn')
+            approval = nach.approval_on()
+            st.markdown('**Nothing goes to AllCloud from this file.** Fix the LANs and upload again, discard it, '
+                        + ('or send it to a Checker to confirm nothing was missed.' if approval else 'or close it as checked.'))
+            ok = st.checkbox('I have checked why File 1 is empty.', key='rv0_' + rid)
+            may_send = can(role, 'nach.run.send')
+            if st.button('Send for review (no File 1)' if approval else 'Close as checked (nothing for AllCloud)',
+                         disabled=not ok or not may_send):
+                try:
+                    nach.generate(rid, decisions, user, review_only=True)
+                    st.session_state.pop('nach_run', None)
+                    flash(f"<b>{ui.esc(nach.run_label(run))}</b> sent to the Checker for review (0 rows for AllCloud)." if approval
+                          else f"<b>{ui.esc(nach.run_label(run))}</b> closed as checked: nothing for AllCloud.")
+                    go('NACH · Home')
+                    st.rerun()
+                except nach.NachError as e:
+                    st.error(str(e))
         else:
             ok = st.checkbox(f"I have checked this run: {sm['Rows ready for AllCloud']} rows go to File 1.", key='rv_' + rid)
             approval = nach.approval_on()

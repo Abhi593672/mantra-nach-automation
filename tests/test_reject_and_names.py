@@ -9,7 +9,7 @@ from openpyxl import load_workbook
 from engine import nach
 from engine.nach.rules import NachError
 
-from .conftest import bank_file, bank_row, master_file
+from .conftest import FAIL, bank_file, bank_row, master_file
 
 
 @pytest.fixture
@@ -45,3 +45,30 @@ def test_output_names_say_product_collection_date_kind_and_time(pending):
         assert re.fullmatch(pat.format(kind), name), name
     wb = load_workbook(nach.get_run(rid)['files'][0])
     assert wb.properties.subject == rid and wb.sheetnames == ['Upload']        # run ID inside; File 1 still one sheet
+
+
+def test_empty_file1_explains_why_and_can_be_sent_for_review(tmp_path):
+    path = bank_file(tmp_path, [bank_row('U1', 'T1', 1000), bank_row('U2', 'T2', 500, result=FAIL)])
+    rid = nach.analyse(path, 'NACH-SGL COLLECTION.xlsx', 'ops')     # LAN master is empty
+    b = nach.breakdown(nach.get_run(rid)['rows'])
+    assert b['ready'][0] == 0 and b['no_lan'] == (1, 1000.0) and b['not_paid'][0] == 1 and 'LAN master is empty' in b['why']
+    with pytest.raises(NachError, match='Send it for review'):
+        nach.generate(rid, {}, 'ops')
+    nach.generate(rid, {}, 'ops', review_only=True)
+    assert nach.get_run(rid)['status'] == 'PENDING'
+    with pytest.raises(NachError, match='cannot approve'):
+        nach.approve(rid, 'ops')
+    nach.approve(rid, 'chk')
+    r = nach.get_run(rid)
+    assert r['status'] == 'CHECKED' and nach.STATUS_TEXT['CHECKED'] == 'Checked, nothing for AllCloud'
+    from engine import db
+    assert db.one('SELECT COUNT(*) AS n FROM nach_uploaded')['n'] == 0
+    from engine.nach import archive
+    assert not any(label.startswith('File 1') for label, _ in archive.run_files(r))      # no File 1 to download
+
+
+def test_breakdown_when_the_master_has_lans_but_not_these(tmp_path):
+    nach.master_add(master_file(tmp_path, [('MCL1', 'OTHER')]), 'm.xlsx', 'ops')
+    path = bank_file(tmp_path, [bank_row('U1', 'T1', 1000)])
+    rid = nach.analyse(path, 'NACH-SBL COLLECTION.xlsx', 'ops')
+    assert 'not in the LAN master' in nach.breakdown(nach.get_run(rid)['rows'])['why']

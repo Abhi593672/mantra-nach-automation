@@ -13,8 +13,8 @@ from engine.nach import archive
 from .common import can, inr, open_run, when, who
 
 PERIODS = ['All time', 'This month', 'Last month', 'Last 7 days', 'Today', 'Choose dates']
-STATUS_FILTER = {'All': ['REVIEW', 'PENDING', 'APPROVED', 'DONE', 'UPLOADED', 'REJECTED'], 'Draft': ['REVIEW'], 'Waiting for approval': ['PENDING'],
-                 'Approved, not in AllCloud yet': ['APPROVED', 'DONE'], 'In AllCloud': ['UPLOADED'],
+STATUS_FILTER = {'All': ['REVIEW', 'PENDING', 'APPROVED', 'DONE', 'UPLOADED', 'CHECKED', 'REJECTED'], 'Draft': ['REVIEW'], 'Waiting for approval': ['PENDING'],
+                 'Approved, not in AllCloud yet': ['APPROVED', 'DONE'], 'In AllCloud': ['UPLOADED'], 'Checked, nothing for AllCloud': ['CHECKED'],
                  'Rejected': ['REJECTED'], 'Discarded': ['DISCARDED']}
 
 

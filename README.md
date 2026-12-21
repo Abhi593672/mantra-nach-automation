@@ -23,6 +23,10 @@
 Runs are named by product and collection date, e.g. **SBL · Collection 10-11-2026 · 217 rows**; output files are named
 `NACH-SBL_10-11-2026_AllCloud-Upload_19-12-2026_2041.xlsx` (product, collection date, file, made on), with the run ID inside the file.
 
+**File 1 empty** (e.g. every paid row has *LAN not found*): the run shows a box with where the rows went (LAN not found,
+not paid, already in AllCloud) and why. The maker can **Send for review (no File 1)**; the Checker approves to confirm and
+the run closes as *Checked, nothing for AllCloud* (no File 1, no upload step).
+
 **Forgot password:** on the sign-in page, a 6-digit code is emailed (needs email set up); it works once for 5 minutes and also unlocks the account.
 **UPI reconciliation** is hidden until Admin switches it on (Settings).
 

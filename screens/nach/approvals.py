@@ -9,7 +9,19 @@ import ui
 from engine import db, nach
 from engine.nach import archive, outputs
 
-from .common import can, can_decide, download, file1_frame, flash, inr, run_summary_cards, searchable_table, when, who
+from .common import (
+    can,
+    can_decide,
+    download,
+    empty_file1_box,
+    file1_frame,
+    flash,
+    inr,
+    run_summary_cards,
+    searchable_table,
+    when,
+    who,
+)
 
 
 def render(user, role, go):
@@ -31,7 +43,8 @@ def render(user, role, go):
     st.markdown(f"#### {ui.esc(nach.run_label(run))}")
     st.caption(f"{rid} · {run['bank_file']} · sent by {who(run.get('maker') or run['by_user'])} on {when(run['done_at'])}")
     run_summary_cards(run['rows'])
-    _file1(run, user)
+    if not empty_file1_box(run, user, with_download=False):   # File 3 is under the other files
+        _file1(run, user)
     _decisions(run)
     _other_files(run, user)
     decide(run, user, role)

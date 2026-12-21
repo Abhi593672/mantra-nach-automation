@@ -11,6 +11,7 @@ from .common import (
     can,
     can_decide,
     download,
+    empty_file1_box,
     file1_frame,
     flash,
     run_summary_cards,
@@ -23,6 +24,7 @@ LIST_PAGE = 'NACH · Runs'
 NEXT_STEP = {'REVIEW': 'Next: {o} checks it and sends it for approval.', 'PENDING': 'Next: a Checker approves, sends back or rejects it.',
              'APPROVED': 'Next: {o} downloads File 1, uploads it into AllCloud and marks it as uploaded.',
              'DONE': 'Next: {o} downloads File 1, uploads it into AllCloud and marks it as uploaded.'}
+NEXT_STEP_EMPTY = 'Next: a Checker confirms nothing goes to AllCloud (approve), sends it back or rejects it.'
 
 
 def render(user, role, go):
@@ -42,6 +44,8 @@ def render(user, role, go):
         ui.banner(('Rejected' if status == 'REJECTED' else 'Sent back') + f" by {ui.esc(who(run.get('checker') or ''))}: "
                   f"<i>{ui.esc(run['comment'])}</i>", 'bad' if status == 'REJECTED' else 'warn')
     run_summary_cards(run['rows'])
+    if status in ('REVIEW', 'PENDING', 'CHECKED'):
+        empty_file1_box(run, user, with_download=False)
     left, right = st.columns([1.1, 1])
     with left:
         st.markdown('**What happened**')
@@ -64,8 +68,9 @@ def _timeline(run, status, owner):
     steps = [(f"<b>{ui.esc(who(x['username']))}</b> · {ui.esc(x['action'])}"
               + (f" · {ui.esc(str(x['detail'])[:120])}" if x['detail'] and not str(x['detail']).startswith('{') else ''),
               when(x['at']), False) for x in nach.timeline(run['id'])]
+    empty = status == 'PENDING' and not (run.get('summary') or {}).get('Rows ready for AllCloud')
     if status in NEXT_STEP:
-        steps.append((ui.esc(NEXT_STEP[status].format(o=who(owner))), '', True))
+        steps.append((ui.esc(NEXT_STEP_EMPTY if empty else NEXT_STEP[status].format(o=who(owner))), '', True))
     ui.timeline(steps or [('No activity recorded for this run.', '', False)])
 
 
@@ -80,7 +85,8 @@ def _files(run, user, role):
     if status == 'PENDING':
         if can_decide(role):
             approvals.check_copy(run, user)
-        st.caption('File 1 for AllCloud is released once the run is approved.')
+        st.caption('File 1 for AllCloud is released once the run is approved.' if (run.get('summary') or {}).get('Rows ready for AllCloud')
+                   else 'This run has no File 1: nothing goes to AllCloud.')
     elif status in ('REVIEW', 'REJECTED', 'DISCARDED') and not files:
         st.caption('No output files: this run was not sent for approval.')
     if not files and status not in ('PENDING', 'REVIEW', 'REJECTED', 'DISCARDED'):
