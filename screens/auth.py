@@ -7,7 +7,7 @@ import streamlit as st
 import ui
 from engine import db, mail, members
 
-from .navigation import OLD_PAGES, upi_on
+from .navigation import OLD_PAGES
 
 IDLE_MINUTES = 20
 MAX_HOURS = 8                # sign in again at least once a working day, even when active
@@ -19,12 +19,8 @@ def login_panel():
     """The left half of the sign-in and invite pages; returns the right column."""
     left, gap, right = st.columns([1.1, 0.12, 1])
     with left:
-        st.markdown(f'''<div class="mc-login-left"><div class="mc-logo">{ui.logo_html(40)}</div>
-<h1>Collection Portal</h1><p>ICICI NACH collection upload{' and UPI reconciliation' if upi_on() else ''}, prepared for AllCloud with every step checked and recorded.</p>
-<div class="n"><span>1</span>Upload the ICICI file. The LAN is found automatically.</div>
-<div class="n"><span>2</span>Review, then a second person approves.</div>
-<div class="n"><span>3</span>Download the AllCloud file in the exact 17-column format.</div>
-<p style="font-size:12px;color:#FFFFFF;margin-top:40px">Mantra Capital Ltd · Collection Portal v1.0</p></div>''', unsafe_allow_html=True)
+        st.markdown(f'<div class="mc-login-left"><div class="mc-logo">{ui.logo_html(56)}</div>'
+                    '<div class="name">Collection Portal</div></div>', unsafe_allow_html=True)
     return right
 
 
