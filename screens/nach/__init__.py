@@ -1,8 +1,10 @@
 """ICICI NACH Collection Upload screens.
 
-    home       NACH home: what is waiting, find a transaction, runs by collection date, one run's timeline and files
+    home       NACH home: what is waiting for you, find a transaction, the latest runs, the activity log
+    runs_list  All runs: every run in one table with filters; click a row to open it; ZIP of the listed runs
+    run_detail One run: numbers, who did what and when, every file, and the next step
     new_run    New run: upload one or more ICICI files (SBL / SGL), check them, send for approval or discard
-    approvals  Approvals: the Checker sees the full File 1 before approving, sending back or rejecting
+    approvals  Approvals: the Checker sees the full File 1 (or why it is empty), then approves, sends back or rejects
     master     LAN master: the LAN <-> Reference ID list
     common     small helpers shared by the screens (names, dates, money, downloads, messages)
 """
