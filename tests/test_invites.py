@@ -5,7 +5,7 @@ import re
 import pytest
 
 from engine import db, mail, members
-from engine.members import InviteError
+from engine.members import MemberError
 
 
 @pytest.fixture
@@ -58,15 +58,15 @@ def test_cancel_removes_a_member_who_never_joined(outbox):
     members.invite('typo@exmple.com', 'Typo', 'Checker', 'admin', 'Abhinav')
     members.cancel('typo@exmple.com', 'admin')
     assert db.one('SELECT 1 AS x FROM users WHERE username=?', ('typo@exmple.com',)) is None
-    with pytest.raises(InviteError, match='already joined'):
+    with pytest.raises(MemberError, match='already joined'):
         members.cancel(db.one("SELECT username FROM users WHERE role='Admin'")['username'], 'admin')
 
 
 def test_invite_needs_email_set_up_and_a_new_email_id(outbox, monkeypatch):
-    with pytest.raises(InviteError, match='already has an account'):
+    with pytest.raises(MemberError, match='already has an account'):
         members.invite('first.admin@example.com', 'X', 'Checker', 'admin', 'A')
     monkeypatch.delenv('BREVO_API_KEY')
-    with pytest.raises(InviteError, match='not set up'):
+    with pytest.raises(MemberError, match='not set up'):
         members.invite('new@example.com', 'New', 'Checker', 'admin', 'A')
 
 

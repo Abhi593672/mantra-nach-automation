@@ -1,5 +1,7 @@
 # Mantra Capital – Collection Portal
 
+> Before changing the code, read **CONVENTIONS.md** (layers, validation, security, how to add a screen, permission or notice, and the review checklist).
+
 ## First start (live version)
 1. Start the app (see "Install and run" or "Deploy").
 2. Before the first start, IT sets **FIRST_ADMIN_EMAIL** and **FIRST_ADMIN_PASSWORD** in the hosting secrets
