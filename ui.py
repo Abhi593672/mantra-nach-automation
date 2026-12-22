@@ -39,6 +39,10 @@ section[data-testid="stSidebar"] .sidefoot {font-size:12px; line-height:1.6; col
 .stButton>button[kind="primary"], .stDownloadButton>button[kind="primary"], .stFormSubmitButton>button {background:#006668; border-color:#006668; color:#FFFFFF;}
 .stButton>button[kind="primary"]:hover, .stDownloadButton>button[kind="primary"]:hover, .stFormSubmitButton>button:hover {background:#2B5B53; border-color:#2B5B53; color:#FFFFFF;}
 .stButton>button, .stDownloadButton>button {border-radius:10px; min-height:42px; font-weight:600;}
+/* small text links (Forgot password?, Back to sign in, All runs →): Mantra green, like the links on Google's sign-in page */
+[data-testid="stMain"] [data-testid="stBaseButton-tertiary"] {color:#006668 !important; font-weight:600; min-height:0; padding:4px 0;}
+[data-testid="stMain"] [data-testid="stBaseButton-tertiary"] p {color:#006668 !important; font-weight:600;}
+[data-testid="stMain"] [data-testid="stBaseButton-tertiary"]:hover, [data-testid="stMain"] [data-testid="stBaseButton-tertiary"]:hover p {color:#2B5B53 !important; text-decoration:underline;}
 /* boxes: white, Warm Grey border, the same padding everywhere (st.container(border=True), expanders, forms) */
 [data-testid="stMain"] [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"] {background:#FFFFFF; border-color:#E5E7DF !important; border-radius:10px; padding:20px 24px !important;}
 [data-testid="stMain"] [data-testid="stExpander"] details {background:#FFFFFF; border-color:#E5E7DF; border-radius:10px;}
