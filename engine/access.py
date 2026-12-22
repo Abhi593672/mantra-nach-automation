@@ -212,7 +212,7 @@ def can_disable(username: str) -> bool:
     return (db.one('SELECT COUNT(*) AS n FROM users WHERE role=? AND active=1', (ADMIN,)) or {}).get('n', 0) > 1
 
 
-def set_member_role(username: str, role: str, by: str) -> None:
+def set_member_role(username: str, role: str, by: str) -> str:
     """Change a member's role. The last active Admin keeps the Admin role."""
     if role not in role_names():
         raise RoleError('Choose one of the roles.')
@@ -227,3 +227,6 @@ def set_member_role(username: str, role: str, by: str) -> None:
     db.audit(by, '', 'Member role changed', f"{username}: {u['role']} -> {role}")
     if role != u['role']:
         db.notice('role_changed', username, u['role'], role, by)
+    name = db.one('SELECT full_name, email FROM users WHERE username=?', (username,)) or {}
+    return f"{name.get('full_name') or name.get('email') or username} is now {role}."
+

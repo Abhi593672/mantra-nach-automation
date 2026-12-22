@@ -1,0 +1,34 @@
+"""The menu: which pages exist, their labels, and who may open them (permissions are in engine/access.py)."""
+import streamlit as st
+
+from engine import access, db
+
+GROUPS = [
+    ('Overview', [('home', 'Home')]),
+    ('ICICI NACH upload', [('NACH · Home', 'NACH home'), ('NACH · Runs', 'All runs'), ('NACH · New Run', 'New run'),
+                           ('NACH · Approvals', 'Approvals'), ('NACH · Master Upload', 'LAN master')]),
+    ('UPI reconciliation', [('Daily Session', "Today's session"), ('WhatsApp Download', 'WhatsApp payments'), ('Downloaded Payments', 'Screenshots & OCR'),
+                            ('Start Matching', 'Start matching'), ('Results', 'Results'), ('Reports', 'Output files'), ('Session History', 'Session history')]),
+    ('Administration', [('Admin', 'Members, roles & settings')]),
+]
+# pages of the earlier 7-screen NACH layout (saved sign-ins, old links) open their new place
+OLD_PAGES = {'NACH · Dashboard': 'NACH · Home', 'NACH · Output Files': 'NACH · Runs', 'NACH · Processing History': 'NACH · Runs',
+             'NACH · ICICI File Upload': 'NACH · New Run', 'NACH · Review': 'NACH · New Run'}
+LABEL = {pid: lbl for _, items in GROUPS for pid, lbl in items}
+UPI_PAGES = {pid for title, items in GROUPS if title == 'UPI reconciliation' for pid, _ in items}
+
+
+def upi_on():
+    """UPI reconciliation is hidden until Admin switches it on (Settings)."""
+    return db.get_setting('show_upi', 'off') == 'on'
+
+
+def can_view(role, pid):
+    pid = OLD_PAGES.get(pid, pid)
+    if pid in UPI_PAGES and not upi_on():
+        return False
+    return access.can_open(role, pid)
+
+
+def go(pid):
+    st.session_state.page = pid

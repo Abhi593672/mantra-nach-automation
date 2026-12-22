@@ -356,7 +356,7 @@ def set_active(username, active):
 
 # ---- "stay signed in": a random key in a browser cookie, checked against the database on every reload.
 # Only a hash of the key is stored, so the database alone cannot be used to sign in.
-def _key_hash(key):
+def key_hash(key):
     return hashlib.sha256((key or '').encode()).hexdigest()
 
 
@@ -367,7 +367,7 @@ def new_login(username, page='home', max_age=8 * 3600):
     with conn() as c:
         c.execute('DELETE FROM login_keys WHERE created < ?', (t - max_age,))   # tidy up expired keys
         c.execute('INSERT INTO login_keys(key_hash, username, created, last_seen, page) VALUES(?,?,?,?,?)',
-                  (_key_hash(key), username, t, t, page))
+                  (key_hash(key), username, t, t, page))
     return key
 
 
@@ -377,7 +377,7 @@ def resume_login(key, idle_seconds, max_age):
     if not isinstance(key, str) or not key:
         return None
     init()
-    k = one('SELECT * FROM login_keys WHERE key_hash=?', (_key_hash(key),))
+    k = one('SELECT * FROM login_keys WHERE key_hash=?', (key_hash(key),))
     t = time.time()
     if not k or t - k['last_seen'] > idle_seconds or t - k['created'] > max_age:
         if k:
@@ -387,19 +387,19 @@ def resume_login(key, idle_seconds, max_age):
     if not u or not u['active'] or u.get('must_change') or (u.get('failed') or 0) >= MAX_FAILS:
         end_login(key)
         return None
-    execute('UPDATE login_keys SET last_seen=? WHERE key_hash=?', (t, _key_hash(key)))
+    execute('UPDATE login_keys SET last_seen=? WHERE key_hash=?', (t, key_hash(key)))
     return dict(username=u['username'], role=u['role'], name=u.get('full_name') or u['username'], page=k.get('page') or 'home')
 
 
 def touch_login(key, page):
     """Record activity and the page the person is on (to reopen it after a reload)."""
     if key:
-        execute('UPDATE login_keys SET last_seen=?, page=? WHERE key_hash=?', (time.time(), page, _key_hash(key)))
+        execute('UPDATE login_keys SET last_seen=?, page=? WHERE key_hash=?', (time.time(), page, key_hash(key)))
 
 
 def end_login(key):
     if key:
-        execute('DELETE FROM login_keys WHERE key_hash=?', (_key_hash(key),))
+        execute('DELETE FROM login_keys WHERE key_hash=?', (key_hash(key),))
 
 
 def end_user_logins(username):
@@ -427,7 +427,7 @@ def start_reset(email):
     with conn() as c:
         c.execute('UPDATE reset_codes SET used=1 WHERE username=? AND used=0', (u['username'],))   # only the newest code works
         c.execute('INSERT INTO reset_codes(username, code_hash, created, tries, used) VALUES(?,?,?,0,0)',
-                  (u['username'], _key_hash(u['username'] + ':' + code), t))
+                  (u['username'], key_hash(u['username'] + ':' + code), t))
     return u['username'], code
 
 
@@ -440,7 +440,7 @@ def finish_reset(email, code, new_pw):
     bad = (False, 'The code is wrong or has expired. Ask for a new code.')
     if not u or not u['active']:
         return bad
-    given = _key_hash(u['username'] + ':' + (code or '').strip())
+    given = key_hash(u['username'] + ':' + (code or '').strip())
     r = one('SELECT * FROM reset_codes WHERE username=? AND used=0 ORDER BY created DESC', (u['username'],))
     if r and secrets.compare_digest(r['code_hash'], given):
         if time.time() - r['created'] > RESET_MINUTES * 60:
