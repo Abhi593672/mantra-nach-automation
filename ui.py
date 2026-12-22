@@ -23,10 +23,11 @@ CSS = """
 header[data-testid="stHeader"] {background:transparent; height:3rem;}
 [data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapsedControl"] button {background:#006668 !important; color:#FFFFFF !important; border-radius:8px;}
 [data-testid="stExpandSidebarButton"] *, [data-testid="stSidebarCollapsedControl"] * {fill:#FFFFFF !important; color:#FFFFFF !important;}
-.block-container {padding-top:2.6rem; max-width:1240px;}
+/* spacing follows the Mantra design system: 4 / 8 / 16 / 24 / 40 px. Streamlit puts 16px between blocks. */
+.block-container {padding:2rem 2.5rem 4rem; max-width:1240px;}
 section[data-testid="stSidebar"] {background:#006668;}
 section[data-testid="stSidebar"] * {color:#FFFFFF;}
-section[data-testid="stSidebar"] .navhead {font-size:12px; font-weight:600; color:#FFFFFF !important; opacity:.85; margin:16px 6px 4px;}
+section[data-testid="stSidebar"] .navhead {font-size:12px; font-weight:600; color:#FFFFFF !important; opacity:.85; margin:24px 10px 8px;}
 section[data-testid="stSidebar"] .stButton>button {width:100%; justify-content:flex-start; text-align:left; background:transparent; border:0; color:#FFFFFF; font-size:14px; font-weight:400; padding:6px 10px; min-height:38px;}
 section[data-testid="stSidebar"] .stButton>button div, section[data-testid="stSidebar"] .stButton>button p {justify-content:flex-start; text-align:left; width:100%;}
 section[data-testid="stSidebar"] .stButton {margin-bottom:-12px;}
@@ -34,32 +35,40 @@ section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {padding-t
 section[data-testid="stSidebar"] .stButton>button:hover {background:rgba(255,255,255,.12); color:#FFFFFF;}
 section[data-testid="stSidebar"] .stButton>button[kind="primary"] {background:#FFFFFF; color:#006668; font-weight:600;}
 section[data-testid="stSidebar"] .stButton>button[kind="primary"] p {color:#006668;}
-section[data-testid="stSidebar"] .sidefoot {font-size:12px; line-height:1.6; color:#FFFFFF !important; margin-top:18px;}
+section[data-testid="stSidebar"] .sidefoot {font-size:12px; line-height:1.6; color:#FFFFFF !important; margin:24px 10px 8px;}
 .stButton>button[kind="primary"], .stDownloadButton>button[kind="primary"], .stFormSubmitButton>button {background:#006668; border-color:#006668; color:#FFFFFF;}
 .stButton>button[kind="primary"]:hover, .stDownloadButton>button[kind="primary"]:hover, .stFormSubmitButton>button:hover {background:#2B5B53; border-color:#2B5B53; color:#FFFFFF;}
-.stButton>button, .stDownloadButton>button {border-radius:8px; min-height:42px; font-weight:600;}
-div[data-testid="stVerticalBlockBorderWrapper"] {background:#FFFFFF; border-radius:12px;}
+.stButton>button, .stDownloadButton>button {border-radius:10px; min-height:42px; font-weight:600;}
+/* boxes: white, Warm Grey border, the same padding everywhere (st.container(border=True), expanders, forms) */
+[data-testid="stMain"] [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"] {background:#FFFFFF; border-color:#E5E7DF !important; border-radius:10px; padding:20px 24px !important;}
+[data-testid="stMain"] [data-testid="stExpander"] details {background:#FFFFFF; border-color:#E5E7DF; border-radius:10px;}
+[data-testid="stMain"] [data-testid="stForm"] {background:#FFFFFF; border-color:#E5E7DF; border-radius:10px; padding:20px 24px;}
 .mc-kicker {font-size:13px; font-weight:600; color:#ED145B;}
-.mc-title {font-size:26px; font-weight:600; margin:4px 0 4px; color:#006668;}
-.mc-sub {color:#333333; font-size:14px; font-weight:400; line-height:1.55; margin-bottom:6px; max-width:780px;}
-.mc-cards {display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin:6px 0 14px;}
-.mc-card {background:#FFFFFF; border:1px solid #E5E7DF; border-radius:12px; padding:14px 16px;}
-.mc-card .l {font-size:12px; color:#333333;} .mc-card .v {font-size:22px; font-weight:600; margin-top:6px;} .mc-card .s {font-size:12px; color:#333333; margin-top:3px;}
+/* Streamlit pulls every markdown block up by 16px (margin-bottom:-16px); our blocks give it back so the
+   normal 16px gap between blocks holds. The page header gets 8px more (24px, a section gap). */
+.mc-head {margin-bottom:24px;}
+/* the hidden "stay signed in" helper takes no space, so the first page after sign-in starts at the same height */
+.st-key-mc_login_keeper {position:absolute !important; width:0; height:0; overflow:hidden;}
+.mc-cards, .mc-banner, .mc-steps, .mc-flow, .mc-tl {margin-bottom:16px !important;}
+.mc-title {font-size:26px; font-weight:600; line-height:1.25; margin:4px 0 8px; color:#006668;}
+.mc-sub {color:#333333; font-size:14px; font-weight:400; line-height:1.55; margin:0; max-width:780px;}
+.mc-cards {display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:16px; margin:0;}
+.mc-card {background:#FFFFFF; border:1px solid #E5E7DF; border-radius:10px; padding:16px;}
+.mc-card .l {font-size:12px; color:#333333;} .mc-card .v {font-size:22px; font-weight:600; margin-top:8px;} .mc-card .s {font-size:12px; color:#333333; margin-top:4px;}
 .mc-pill {display:inline-block; font-size:12px; font-weight:600; border-radius:20px; padding:4px 10px;}
-.mc-banner {border-radius:10px; padding:12px 16px; font-size:14px; line-height:1.5; margin:4px 0 12px;}
-.mc-steps {display:flex; flex-wrap:wrap; gap:10px; align-items:center; background:#FFFFFF; border:1px solid #E5E7DF; border-radius:12px; padding:12px 16px; margin:4px 0 14px;}
-.mc-steps .st {display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:600;}
+.mc-banner {border-radius:10px; padding:12px 16px; font-size:14px; line-height:1.5; margin:0;}
+.mc-steps {display:flex; flex-wrap:wrap; gap:10px; align-items:center; background:#FFFFFF; border:1px solid #E5E7DF; border-radius:10px; padding:12px 16px; margin:0;}
+.mc-steps .st {display:inline-flex; align-items:center; gap:8px; font-size:12px; font-weight:600;}
 .mc-steps .dot {width:20px; height:20px; border-radius:10px; display:inline-flex; align-items:center; justify-content:center; font-size:11px;}
-.mc-flow {display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px;}
+.mc-flow {display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:16px;}
 .mc-flow div {background:#E7F0EB; border-radius:10px; padding:12px 14px; font-size:13px; line-height:1.5; color:#333333;}
 .mc-flow b {color:#006668;}
-.mc-login-left {background:#006668; color:#FFFFFF; border-radius:16px; padding:40px 36px; min-height:520px;}
-.mc-login-left h1 {color:#FFFFFF; font-size:34px; font-weight:600; line-height:1.2; margin:30px 0 10px;}
-.mc-login-left p {color:#FFFFFF; font-size:15px; line-height:1.6;}
-.mc-login-left .n {display:flex; gap:12px; align-items:flex-start; margin:12px 0; color:#FFFFFF; font-size:14px;}
-.mc-login-left .n span {width:26px; height:26px; border-radius:13px; background:#ED145B; display:inline-flex; align-items:center; justify-content:center; font-size:12px; font-weight:600; flex:none; color:#FFFFFF;}
-.mc-logo {display:inline-block; padding:6px 0;}
-.mc-tl {list-style:none; margin:4px 0 8px; padding:0;}
+.mc-login-left {background:#006668; color:#FFFFFF; border-radius:16px; padding:40px; min-height:480px;
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; text-align:center;}
+.mc-login-left .mc-logo img {height:56px !important;}
+.mc-login-left .name {color:#FFFFFF; font-size:17px; font-weight:600; line-height:24px;}
+.mc-logo {display:inline-block; padding:8px 0;}
+.mc-tl {list-style:none; margin:0; padding:0;}
 .mc-tl li {position:relative; padding:0 0 12px 22px; font-size:14px; line-height:1.45; color:#333333;}
 .mc-tl li:before {content:''; position:absolute; left:4px; top:5px; width:10px; height:10px; border-radius:5px; background:#006668;}
 .mc-tl li:after {content:''; position:absolute; left:8px; top:17px; bottom:0; width:2px; background:#E5E7DF;}
@@ -89,8 +98,8 @@ def esc(x):
 
 
 def header(kicker, title, sub=''):
-    st.markdown(f'<div class="mc-kicker">{esc(kicker)}</div><div class="mc-title">{esc(title)}</div>'
-                + (f'<div class="mc-sub">{esc(sub)}</div>' if sub else ''), unsafe_allow_html=True)
+    st.markdown(f'<div class="mc-head"><div class="mc-kicker">{esc(kicker)}</div><div class="mc-title">{esc(title)}</div>'
+                + (f'<div class="mc-sub">{esc(sub)}</div>' if sub else '') + '</div>', unsafe_allow_html=True)
 
 
 def cards(items):
@@ -99,8 +108,8 @@ def cards(items):
     for it in items:
         label, value, sub, kind = (list(it) + ['', ''])[:4]
         color = {'warn': '#6B4500', 'bad': RASPBERRY}.get(kind, MONSOON)
-        bg = WATER if kind == 'hi' else '#FFFFFF'
-        out.append(f'<div class="mc-card" style="background:{bg}"><div class="l">{esc(label)}</div><div class="v" style="color:{color}">{esc(value)}</div>'
+        bg, line = (WATER, '#A6D0B7') if kind == 'hi' else ('#FFFFFF', WARM_GREY)
+        out.append(f'<div class="mc-card" style="background:{bg};border-color:{line}"><div class="l">{esc(label)}</div><div class="v" style="color:{color}">{esc(value)}</div>'
                    + (f'<div class="s">{esc(sub)}</div>' if sub else '') + '</div>')
     st.markdown('<div class="mc-cards">' + ''.join(out) + '</div>', unsafe_allow_html=True)
 

@@ -131,13 +131,13 @@ if page == 'home':
             else:
                 todo.append((f"NACH run {r['id']} is approved. Download File 1, upload it into AllCloud, then mark it as uploaded.", 'NACH · Run'))
     for i, (text, target) in enumerate(todo[:6]):
-        c1, c2 = st.columns([5, 1])
-        c1.markdown(f'<div class="mc-banner" style="background:#FFF4DB;color:#6B4500;margin:0"><b>Waiting for you:</b> {ui.esc(text)}</div>', unsafe_allow_html=True)
+        c1, c2 = st.columns([5, 1], vertical_alignment='center')
+        c1.markdown(f'<div class="mc-banner" style="background:#FFF4DB;color:#6B4500"><b>Waiting for you:</b> {ui.esc(text)}</div>', unsafe_allow_html=True)
         if c2.button('Open', key=f'todo{i}', type='primary', width='stretch'):
             rid = text.split()[2]
             st.session_state['nach_open' if target == 'NACH · Run' else 'nach_run'] = rid
             go(target); st.rerun()
-    c1, c2 = st.columns(2) if upi_on() else (st.container(), None)
+    c1, c2 = st.columns(2) if upi_on() else (st, None)
     with c1.container(border=True):
         st.markdown('<div class="mc-kicker">Automation 1</div>', unsafe_allow_html=True)
         st.markdown('#### ICICI NACH Collection Upload')

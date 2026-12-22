@@ -38,8 +38,8 @@ def _waiting_for_you(user, role, go):
     if not items:
         ui.banner('Nothing is waiting for you.', 'good')
     for i, (text, button, target, rid) in enumerate(items[:8]):
-        c1, c2 = st.columns([5, 1])
-        c1.markdown(f'<div class="mc-banner" style="background:#FFF4DB;color:#6B4500;margin:0">{text}</div>', unsafe_allow_html=True)
+        c1, c2 = st.columns([5, 1], vertical_alignment='center')
+        c1.markdown(f'<div class="mc-banner" style="background:#FFF4DB;color:#6B4500">{text}</div>', unsafe_allow_html=True)
         if c2.button(button, key=f'wait{i}', type='primary', width='stretch'):
             if target == RUN_PAGE:
                 open_run(rid, go)
@@ -71,13 +71,13 @@ def _latest_runs(go):
     if not runs:
         return
     with st.container(border=True):
-        a, b = st.columns([4, 1])
+        a, b = st.columns([4, 1], vertical_alignment='center')
         a.markdown('**Latest runs**')
         if b.button('All runs →', type='tertiary', width='stretch'):
             go('NACH · Runs')
             st.rerun()
         for r in runs:
-            c1, c2 = st.columns([5, 1])
+            c1, c2 = st.columns([5, 1], vertical_alignment='center')
             c1.markdown(f"{ui.esc(nach.run_label(r))} · <span style='color:#6b7280'>{r['id']}</span> &nbsp; "
                         f"{ui.pill(nach.STATUS_TEXT.get(r['status'], r['status']), STATUS_KIND.get(r['status'], 'none'))}",
                         unsafe_allow_html=True)
