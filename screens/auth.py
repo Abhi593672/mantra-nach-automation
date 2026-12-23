@@ -27,7 +27,6 @@ def login_panel():
 def invite_page(token):
     """Opened from the invite email: the new member sets their own password, which also proves their email ID."""
     with login_panel():
-        st.write('')
         u, why = members.invite_for(token)
         if not u:
             st.subheader('Invite link')
@@ -59,7 +58,6 @@ def invite_page(token):
 
 def login_screen():
     with login_panel():
-        st.write('')
         if st.session_state.get('must_change'):
             st.subheader('Set your own password')
             st.caption('This is your first sign-in (or Admin reset your password). Replace the temporary password.')
