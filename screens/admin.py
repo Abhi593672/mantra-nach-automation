@@ -15,13 +15,18 @@ from .navigation import upi_on
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def _act(fn):
-    """Run one change from a form: show its message and redraw, or show the problem to fix."""
-    try:
-        st.session_state.user_msg = fn()
-        st.rerun()
-    except (members.MemberError, access.RoleError) as e:
-        st.error(str(e))
+def _act(fn, doing='Saving'):
+    """Run one change from a form: show that it is working, then its message (and a corner note) after the redraw,
+    or the problem to fix."""
+    with ui.Working(doing) as w:
+        try:
+            msg = fn()
+            st.session_state.user_msg = msg
+            w.done(msg or 'Saved.')
+            st.rerun()
+        except (members.MemberError, access.RoleError) as e:
+            w.failed('Not saved')
+            st.error(str(e))
 
 
 def _email_settings(user):
@@ -33,7 +38,8 @@ def _email_settings(user):
         on = mail.switched_on()
         new_on = st.toggle('Send email notices', value=on)
         if new_on != on:
-            db.set_setting('email_on', 'on' if new_on else 'off', user); st.rerun()
+            db.set_setting('email_on', 'on' if new_on else 'off', user)
+            ui.toast_next('Email notices switched ' + ('on.' if new_on else 'off.')); st.rerun()
     with st.expander('Which notices to send'):
         for group, items in mail.NOTICES:
             st.markdown(f'<div class="mc-kicker" style="margin-top:8px">{ui.esc(group)}</div>', unsafe_allow_html=True)
@@ -42,17 +48,23 @@ def _email_settings(user):
                 if st.checkbox(label, value=was, key='ntc_' + k) != was:
                     db.set_setting('notice_' + k, 'off' if was else 'on', user)
                     db.audit(user, '', 'Notice switched ' + ('off' if was else 'on'), label)
-                    st.rerun()
+                    ui.toast_next(f"Notice switched {'off' if was else 'on'}: {label}"); st.rerun()
     with st.form('email_link'):
         url = st.text_input('Portal link put in each email', value=mail.portal_url(), placeholder='https://mantra-nach-upi.streamlit.app/')
         if st.form_submit_button('Save link') and url.strip() != mail.portal_url():
-            db.set_setting('portal_url', url.strip(), user); st.rerun()
+            db.set_setting('portal_url', url.strip(), user)
+            ui.toast_next('Portal link saved.'); st.rerun()
     me = (db.one('SELECT email FROM users WHERE username=?', (user,)) or {}).get('email') or ''
     if mail.enabled() and me and st.button(f'Send a test email to {me}'):
-        ok, why = mail.send([me], 'Test email from the Collection Portal',
-                            mail.page('Email is working', ['This test was sent from <b>Admin → Settings</b>. '
-                                                           'Notices about NACH runs will arrive like this.'], 'Open the portal'),
-                            user, 'email test', wait=True)
+        with ui.Working(f'Sending a test email to {me}') as w:
+            ok, why = mail.send([me], 'Test email from the Collection Portal',
+                                mail.page('Email is working', ['This test was sent from <b>Admin → Settings</b>. '
+                                                               'Notices about NACH runs will arrive like this.'], 'Open the portal'),
+                                user, 'email test', wait=True)
+            if ok:
+                w.done('Test email sent.', toast=False)
+            else:
+                w.failed('Test email not sent')
         (st.success if ok else st.error)(('Sent. Check your inbox (and the spam folder). ' if ok else 'Not sent. ') + why)
 
 
@@ -112,6 +124,7 @@ def roles_tab(user):
                     del st.session_state[x]
                 st.session_state.role_msg = f'Role {name.strip()} saved with {len(chosen)} permission(s).'
                 st.session_state.role_pick_next = name.strip()
+                ui.toast_next(st.session_state.role_msg)
                 st.rerun()
             except access.RoleError as e:
                 st.error(str(e))
@@ -120,6 +133,7 @@ def roles_tab(user):
             try:
                 access.delete_role(old, user)
                 st.session_state.role_msg = f'Role {old} deleted.'
+                ui.toast_next(st.session_state.role_msg)
                 st.session_state.role_pick_next = ''
                 st.rerun()
             except access.RoleError as e:
@@ -170,7 +184,7 @@ def render(user, role):
                         st.caption(f'They get an email with a link to set their own password (works once, for {members.INVITE_HOURS} hours). '
                                    'That also confirms the email ID is right.')
                         if st.form_submit_button('Send invite', type='primary'):
-                            _act(lambda: members.invite(ne, nn, nr, user, st.session_state.get('name') or user))
+                            _act(lambda: members.invite(ne, nn, nr, user, st.session_state.get('name') or user), 'Sending the invite')
                 if mail.enabled():
                     st.caption('Setting a starting password is only offered when email is off (Settings → Email notices).')
                 else:
@@ -182,7 +196,7 @@ def render(user, role):
                         nr = st.selectbox('Role', assignable_roles(), key='au_role')
                         st.caption(PASSWORD_RULE + ' Share it with the person yourself; they must choose their own password at first sign-in.')
                         if st.form_submit_button('Add member'):
-                            _act(lambda: members.add_with_password(ne, nn, nr, p1, p2, user))
+                            _act(lambda: members.add_with_password(ne, nn, nr, p1, p2, user), 'Adding the member')
             with c2.container(border=True):
                 st.markdown('**Change a member**')
                 others = {f"{u.get('full_name') or u['username']}  ·  {login_of(u)}  ·  {u['role']}": u for u in us
@@ -195,7 +209,7 @@ def render(user, role):
                         st.caption(f'{inv[0]}: sent {inv[1]} by {inv[2]}. They have not set a password yet.')
                         a, b = st.columns(2)
                         if a.button('Resend invite', width='stretch'):
-                            _act(lambda: members.resend(u['username'], user, st.session_state.get('name') or user))
+                            _act(lambda: members.resend(u['username'], user, st.session_state.get('name') or user), 'Sending the invite again')
                         if b.button('Cancel invite', width='stretch', help='Removes this member (e.g. a wrong email ID).'):
                             _act(lambda: members.cancel(u['username'], user))
                     with st.form('setrole'):
@@ -226,14 +240,16 @@ def render(user, role):
                 v = st.radio('Voucher ending', ['ICIC', 'ICICI'], index=0 if cur == 'ICIC' else 1, horizontal=True, label_visibility='collapsed')
                 st.caption(f'Example: {nach.voucher("10-11-2026") if v == cur else "TPSL-10-11-2026-NACH5287-" + v}')
                 if v != cur and st.button('Save', type='primary'):
-                    db.set_setting('nach_voucher_bank', v, user); st.rerun()
+                    db.set_setting('nach_voucher_bank', v, user)
+                    ui.toast_next(f'Voucher ending saved: {v}.'); st.rerun()
                 st.markdown('Ledger Name **ICICI Bank** · Payment Type **EMI** · Mode **Bank** · Channel **NACH** · Upload Status **ToDo**')
                 st.markdown('**NACH approval (maker–checker)**')
                 ap = nach.approval_on()
                 new_ap = st.toggle('A Checker must approve each run before File 1 can be downloaded', value=ap)
                 st.caption('On: Operations sends for approval and another person approves. Off: File 1 is released as soon as Operations creates the files.')
                 if new_ap != ap:
-                    db.set_setting('nach_approval', 'on' if new_ap else 'off', user); st.rerun()
+                    db.set_setting('nach_approval', 'on' if new_ap else 'off', user)
+                    ui.toast_next('NACH approval switched ' + ('on.' if new_ap else 'off.')); st.rerun()
                 st.markdown(f'Sign-in: lock after **{db.MAX_FAILS}** wrong attempts · sign out after **{IDLE_MINUTES}** minutes idle')
                 st.markdown('**UPI reconciliation (second automation)**')
                 up = upi_on()
@@ -241,7 +257,8 @@ def render(user, role):
                 st.caption('Off: the UPI pages are hidden from everyone. Nothing is deleted; switch it on again at any time.')
                 if new_up != up:
                     db.set_setting('show_upi', 'on' if new_up else 'off', user)
-                    db.audit(user, '', 'UPI reconciliation shown' if new_up else 'UPI reconciliation hidden'); st.rerun()
+                    db.audit(user, '', 'UPI reconciliation shown' if new_up else 'UPI reconciliation hidden')
+                    ui.toast_next('UPI reconciliation ' + ('shown.' if new_up else 'hidden.')); st.rerun()
                 st.markdown('**Contacts and names**')
                 with st.form('names'):
                     hc = st.text_input('Help contact shown in the menu (email or phone)', value=db.get_setting('help_contact', ''))
@@ -251,7 +268,7 @@ def render(user, role):
                         for k, v in (('help_contact', hc.strip()), ('wa_group', wg.strip())):
                             if v != db.get_setting(k, ''):
                                 db.set_setting(k, v, user)
-                        st.rerun()
+                        ui.toast_next('Contacts and names saved.'); st.rerun()
                 _email_settings(user)
                 st.markdown('Database: **' + ('PostgreSQL' if db.PG else 'Local file (SQLite)') + '**')
                 if st.button('Check database speed'):

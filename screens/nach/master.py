@@ -40,11 +40,27 @@ def render(user, role, go):
                 st.session_state.pop('mcols', None); st.session_state.pop('mresult', None)
             if st.session_state.get('mfile'):
                 path, name, m = st.session_state.mfile
-                try:
-                    res = nach.master_add(path, name, user, m, st.session_state.get('mcols'))
+                res = need = None
+                with ui.Working(f'Adding {name} to the LAN master') as w:
+                    try:
+                        res = nach.master_add(path, name, user, m, st.session_state.get('mcols'), step=w.step)
+                        w.done(f"LAN master updated: {res['added']:,} rows stored from {name} ({res['repeated']:,} repeated, "
+                               f"{len(res['conflicts'])} conflicts, {res['skipped']:,} skipped).")
+                    except nach.NeedColumns as e:
+                        need = e
+                        w.box.update(label='Choose which columns hold the LAN and the Reference ID', state='complete', expanded=False)
+                    except nach.NachError as e:
+                        w.failed(f'{name} was not added')
+                        st.error(str(e)); st.session_state.pop('mfile', None)
+                    except Exception:
+                        w.failed(f'{name} was not added')
+                        st.error('This file could not be read. Check that it is the right Excel file (not password-protected) and try again.')
+                        st.session_state.pop('mfile', None)
+                if res:
                     st.session_state.mresult = res; st.session_state.pop('mfile'); st.session_state.pop('mcols', None)
                     st.rerun()   # refresh the totals at the top of the page
-                except nach.NeedColumns as e:
+                if need:
+                    e = need
                     st.warning(str(e))
                     sheet = st.selectbox('Sheet', list(e.sheets))
                     opts = e.sheets[sheet]
@@ -53,8 +69,6 @@ def render(user, role, go):
                     ri = c2.selectbox('Column with the Reference ID', opts, format_func=lambda o: o[1], index=min(1, len(opts) - 1))
                     if st.button('Use these columns', type='primary'):
                         st.session_state.mcols = (sheet, li[0], ri[0]); st.rerun()
-                except Exception as e:
-                    st.error(str(e)); st.session_state.pop('mfile', None)
             res = st.session_state.get('mresult')
             if res:
                 ui.banner(f"<b>{ui.esc(res['detected'])}</b><br>{res['read']:,} rows read · {res['added']:,} stored · {res['repeated']:,} repeated (kept) · "

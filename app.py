@@ -49,6 +49,7 @@ UPI_SUB = {'Daily Session': 'Accounts uploads the bank statement; Operations upl
            'Session History': 'Closed sessions stay read-only with their files and activity log.'}
 
 auth.gate()
+ui.show_toasts()     # the corner note of an action finished just before the reload
 user, role = st.session_state.user, st.session_state.role
 if not st.session_state.get('reminder_checked'):     # once per visit: the first visit of the day sends the approval reminder
     st.session_state.reminder_checked = True
