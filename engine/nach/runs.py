@@ -77,9 +77,11 @@ def _keep_original(raw, idx: dict, v: dict) -> list:
     return out
 
 
-def analyse(path: str, original_name: str, user: str, product: str = '') -> str:
+def analyse(path: str, original_name: str, user: str, product: str = '', step=None) -> str:
     """Steps 3-5: read the ICICI file, check the nine columns, match every row, flag duplicates. Returns the run id.
-    Stops (NachError) when the product is unknown, the same file is already an open run, or nothing in it is new."""
+    Stops (NachError) when the product is unknown, the same file is already an open run, or nothing in it is new.
+    step: optional function called with a short plain-English line at each stage (the screen shows it)."""
+    say = step or (lambda text: None)
     init()
     product = product or product_from_name(original_name)
     if product not in PRODUCTS:
@@ -89,17 +91,20 @@ def analyse(path: str, original_name: str, user: str, product: str = '') -> str:
     if same:
         raise AlreadyDone(f"This same file is already run {same['id']} ({STATUS_TEXT.get(same['status'])}, uploaded by "
                           f"{same['by_user']} on {same['at'][8:10]}-{same['at'][5:7]}-{same['at'][:4]}). No new run was made.", same['id'])
+    say('Reading the file…')
     headers, rows, raws = read_table(path)
     raws = raws or [None] * len(rows)
     idx = {c: find_col(headers, c) for c in BANK_COLS}
     missing = [c for c, i in idx.items() if i is None]
     if missing:
         raise NachError('Upload stopped. Missing column(s) in the ICICI file: ' + ', '.join(missing))
+    say(f'Finding the LAN for {len(rows):,} rows…')
     _, umrn_lans, all_umrn = current_map()
     out = []
     for n, (r, raw) in enumerate(zip(rows, raws, strict=True), start=1):
         v = {c: (r[idx[c]] if idx[c] < len(r) else '') for c in BANK_COLS}
         out.append(classify(v, n, _keep_original(raw, idx, v), umrn_lans, all_umrn))
+    say('Checking for repeats (in this file and already in AllCloud)…')
     earlier = defaultdict(list)
     for p in db.rows('SELECT txn_id, run_id FROM nach_uploaded'):
         earlier[p['txn_id']].append(p['run_id'])
@@ -108,6 +113,7 @@ def analyse(path: str, original_name: str, user: str, product: str = '') -> str:
     if why:
         raise AlreadyDone(*why)
     first, last = collection_span(out)
+    say('Saving the run…')
     rid = next_id('NR', 'nach_runs')
     dst = os.path.join(folder('runs', rid), os.path.basename(original_name))
     shutil.copy(path, dst)

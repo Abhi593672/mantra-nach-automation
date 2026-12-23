@@ -84,6 +84,11 @@ section[data-testid="stSidebar"] .sidefoot {font-size:12px; line-height:1.6; col
   display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; text-align:center;}
 .mc-login-left .mc-logo img {height:56px !important;}
 .mc-login-left .name {color:#FFFFFF; font-size:17px; font-weight:600; line-height:24px;}
+/* sign-in form: a comfortable width in the middle of its half, 48px fields and button (easy to click) */
+[data-testid="stMain"] .st-key-mc_login_right {max-width:560px; width:100%; margin:0 auto; background:transparent !important; border:0 !important; padding:0 !important;}
+[data-testid="stMain"] .st-key-mc_login_right [data-testid="stForm"] {background:#FFFFFF !important; border:1px solid #E5E7DF !important; border-radius:10px; padding:24px !important;}
+.st-key-mc_login_right [data-testid="stTextInputRootElement"], .st-key-mc_login_right [data-baseweb="input"] {height:48px; border-radius:10px;}
+.st-key-mc_login_right .stFormSubmitButton>button {min-height:48px; border-radius:10px;}
 .mc-logo {display:inline-block; padding:8px 0;}
 .mc-tl {list-style:none; margin:0; padding:0;}
 .mc-tl li {position:relative; padding:0 0 16px 24px; font-size:14px; line-height:1.45; color:#333333;}
@@ -134,6 +139,72 @@ def cards(items):
 def pill(text, kind='none'):
     bg, fg = TAGS.get(kind, TAGS['none'])
     return f'<span class="mc-pill" style="background:{bg};color:{fg}">{esc(text)}</span>'
+
+
+class Working:
+    """Shows that a longer action is running, then what came of it.
+
+        with ui.Working('Checking the SBL file') as w:
+            rid = nach.analyse(..., step=w.step)      # each step appears as a line under the title
+            w.done('SBL file checked: 77 rows.')       # also shown as a short note in the corner after the reload
+
+    While it runs, the buttons on the page are switched off, so nobody starts the same action twice.
+    If the code inside raises, the box turns red with failed(); the caller still shows its own plain message."""
+
+    def __init__(self, title, total=0):
+        self.title, self.total, self.n = title, total, 0
+        self._lock = st.empty()
+        self._lock.markdown('<style>[data-testid="stMain"] button, [data-testid="stSidebar"] button '
+                            '{pointer-events:none; opacity:.55;}</style>', unsafe_allow_html=True)
+        self.box = st.status(title + '…', expanded=True)
+        self.bar = self.box.progress(0.0) if total > 1 else None
+
+    def __enter__(self):
+        return self
+
+    def step(self, text):
+        self.box.update(expanded=True)
+        self.box.write(text)
+
+    def next(self, label):
+        """For several items in one go (e.g. SBL and SGL): moves the bar and names the item now running."""
+        self.n += 1
+        self.box.update(label=f'{self.title}: {label}' + (f' ({self.n} of {self.total})' if self.total > 1 else '') + '…',
+                        expanded=True)
+        if self.bar:
+            self.bar.progress((self.n - 1) / self.total)
+
+    def done(self, text, toast=True):
+        if self.bar:
+            self.bar.progress(1.0)
+        self.box.update(label=text, state='complete', expanded=False)
+        if toast:
+            toast_next(text)
+
+    def failed(self, text='Stopped'):
+        self.box.update(label=text, state='error', expanded=True)
+
+    def __exit__(self, kind, err, tb):
+        self._lock.empty()             # buttons work again
+        if kind is not None and kind.__name__ not in ('RerunException', 'StopException'):
+            self.box.update(state='error', expanded=True)   # an error left the block: the box turns red
+        return False
+
+
+def plain(text):
+    """HTML message -> plain text (for the corner note)."""
+    import re
+    return html.unescape(re.sub(r'<[^>]+>', '', text or ''))
+
+
+def toast_next(text):
+    """A short note in the corner of the screen, shown after the page reloads (st.rerun) so it is not lost."""
+    st.session_state.setdefault('mc_toasts', []).append(plain(text))
+
+
+def show_toasts():
+    for text in st.session_state.pop('mc_toasts', []):
+        st.toast(text, icon=':material/check_circle:')
 
 
 def banner(text, kind='info'):

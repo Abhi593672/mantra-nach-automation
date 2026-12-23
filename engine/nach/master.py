@@ -118,17 +118,21 @@ def current_map(rows: list | None = None):
     return lan_cur, umrn_lans, all_umrn
 
 
-def master_add(path: str, original_name: str, user: str, mode: str = 'sheet', cols=None) -> dict:
+def master_add(path: str, original_name: str, user: str, mode: str = 'sheet', cols=None, step=None) -> dict:
     """Appends every valid row of the file to the master (repeats included) and reports what it found.
 
     repeated  = rows whose LAN already had exactly this UMRN as its current number (stored again, nothing changes);
     conflicts = UMRNs that are now the current number of more than one LAN (not used for matching until fixed).
+    step: optional function called with a short plain-English line at each stage (the screen shows it).
     """
+    say = step or (lambda text: None)
     init()
+    say('Reading the file…')
     pairs, desc, skipped = read_master_file(path, mode, cols)
     if not pairs:
         extra = f' {len(skipped)} row(s) had a LAN or a Reference ID missing.' if skipped else ''
         raise NachError('No valid rows found in the file.' + extra)
+    say(f'Comparing {len(pairs):,} rows with the master…')
     lan_cur, _, _ = current_map()
     repeated = 0
     for lan, ref in pairs:  # replay the file in order to count repeats exactly as the master will see them
@@ -144,6 +148,7 @@ def master_add(path: str, original_name: str, user: str, mode: str = 'sheet', co
         if len(lans) > 1 and ref in lan_in_file:
             file_lan = lan_in_file[ref]
             conflicts.append((ref, ', '.join(sorted(lans - {file_lan})), file_lan))
+    say(f'Saving {len(pairs):,} rows…')
     bid = next_id('MB', 'nach_batches')
     dst = os.path.join(folder('master'), f'{bid}_{os.path.basename(original_name)}')
     shutil.copy(path, dst)
