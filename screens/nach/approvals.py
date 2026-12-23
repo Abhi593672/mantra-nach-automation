@@ -102,22 +102,25 @@ def decide(run, user, role):
         comment = st.text_input('Comment (needed to send back or reject)', key='ap_c_' + rid)
         a, b, c = st.columns(3)
         if can(role, 'nach.run.approve') and a.button('Approve', type='primary', width='stretch', key='ap_ok_' + rid):
-            _act(lambda: nach.approve(rid, user), f"<b>{ui.esc(nach.run_label(run))}</b> approved. {ui.esc(who(nach.owner(run)))} "
+            _act('Approving', lambda: nach.approve(rid, user), f"<b>{ui.esc(nach.run_label(run))}</b> approved. {ui.esc(who(nach.owner(run)))} "
                  'can now download File 1 and upload it into AllCloud.')
         if can(role, 'nach.run.send_back') and b.button('Send back to fix', width='stretch', key='ap_back_' + rid):
-            _act(lambda: nach.send_back(rid, user, comment),
+            _act('Sending back', lambda: nach.send_back(rid, user, comment),
                  f"<b>{ui.esc(nach.run_label(run))}</b> sent back to Operations with your comment.", 'warn')
         if can(role, 'nach.run.reject') and c.button('Reject', width='stretch', key='ap_rej_' + rid):
-            _act(lambda: nach.reject(rid, user, comment),
+            _act('Rejecting', lambda: nach.reject(rid, user, comment),
                  f"<b>{ui.esc(nach.run_label(run))}</b> rejected. Nothing from it goes to AllCloud.", 'bad')
         st.caption('Send back: Operations fixes this run and sends it again. Reject: the run is closed for good '
                    '(for example the wrong file); the correct file is uploaded as a new run.')
 
 
-def _act(fn, done_text, kind='good'):
-    try:
-        fn()
-        flash(done_text, kind)
-        st.rerun()
-    except nach.NachError as e:
-        st.error(str(e))
+def _act(doing, fn, done_text, kind='good'):
+    with ui.Working(doing) as w:
+        try:
+            fn()
+            w.done(ui.plain(done_text), toast=False)   # flash() shows the note after the reload
+            flash(done_text, kind)
+            st.rerun()
+        except nach.NachError as e:
+            w.failed('Not saved')
+            st.error(str(e))

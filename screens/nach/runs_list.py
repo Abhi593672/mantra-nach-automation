@@ -110,8 +110,10 @@ def _zip(runs, span, user):
                 st.download_button(f'Download ZIP ({n} files)', fh.read(), os.path.basename(path), type='primary', width='stretch',
                                    on_click=lambda: db.audit(user, '', 'NACH files downloaded (ZIP)', f'{span}: {len(runs)} runs, {n} files'))
         elif st.button('Prepare the ZIP', width='stretch'):
-            with st.spinner('Collecting the files…'):
+            with ui.Working(f'Preparing the ZIP of {len(runs)} run(s)') as w:
+                w.step('Collecting the files and writing the Summary sheet…')
                 name = 'NACH_runs_' + span.replace(' ', '_') + '.zip'
                 path, n = archive.build_zip(runs, os.path.join(tempfile.mkdtemp(), name))
+                w.done(f'ZIP ready: {n} files. Click "Download ZIP".')
             st.session_state.rl_zip = (sig, path, n)
             st.rerun()

@@ -55,16 +55,33 @@ def _upload(user, go):
             st.warning(problem)
         if files and st.button(f'Check {len(files)} file(s)', type='primary', disabled=bool(problem)):
             results = []
-            with st.spinner('Checking…'):
+            with ui.Working(f'Checking {len(files)} file(s)' if len(files) > 1 else f'Checking the {products[files[0].name]} file',
+                            total=len(files)) as w:
                 for f in files:
+                    w.next(f'{products[f.name]} · {f.name}' if len(files) > 1 else f.name)
                     try:
-                        rid = nach.analyse(save_upload(f), f.name, user, product=products[f.name])
-                        results.append(('good', f'{f.name}: checked as {rid}.', None))
+                        rid = nach.analyse(save_upload(f), f.name, user, product=products[f.name], step=w.step)
+                        run = nach.get_run(rid)
+                        sm = nach.summary(run['rows'])
+                        results.append(('good', f"{f.name}: checked as {rid}. {run['n_rows']:,} rows, "
+                                                f"{sm['Rows ready for AllCloud']:,} ready for AllCloud.", None))
                         st.session_state.nach_run = rid
                     except nach.AlreadyDone as e:   # not an error: the file was handled before; offer that run
                         results.append(('info', f'{f.name}: {e}', e.run_id))
-                    except Exception as e:   # one bad file must not stop the others
+                    except nach.NachError as e:   # one bad file must not stop the others
                         results.append(('bad', f'{f.name}: {e}', None))
+                    except Exception:
+                        results.append(('bad', f'{f.name}: this file could not be read. Check that it is the ICICI Excel or CSV '
+                                               'as ICICI sent it, and try again.', None))
+                good = sum(1 for r in results if r[0] == 'good')
+                if good == len(results):
+                    w.done(results[0][1] if good == 1 else f'{good} files checked. Review each draft below.')
+                elif good:
+                    w.done(f'{good} of {len(results)} files checked. See the messages below.', toast=False)
+                elif any(r[0] == 'bad' for r in results):
+                    w.failed('No new run was made. See the message below.')
+                else:
+                    w.done('This file was handled before. See below.', toast=False)
             st.session_state.nr_results = results
             st.session_state.nr_upload_n = n + 1          # empty the upload box
             st.rerun()
@@ -101,12 +118,19 @@ def _send_all(drafts, user, go):
         ok = st.checkbox('I have checked each of these drafts below.', key='send_all_ok')
         if st.button(f'Send all {len(ready)} for approval', disabled=not ok):
             sent = []
-            for d in ready:
-                try:
-                    nach.generate(d['id'], {}, user)
-                    sent.append(nach.run_label(d))
-                except nach.NachError as e:
-                    st.error(f"{d['id']}: {e}")
+            with ui.Working(f'Sending {len(ready)} drafts for approval', total=len(ready)) as w:
+                for d in ready:
+                    w.next(nach.run_label(d))
+                    w.step('Creating the files for ' + nach.run_label(d) + '…')
+                    try:
+                        nach.generate(d['id'], {}, user)
+                        sent.append(nach.run_label(d))
+                    except nach.NachError as e:
+                        st.error(f"{d['id']}: {e}")
+                if sent:
+                    w.done('Sent to the Checker: ' + ', '.join(sent) + '.', toast=False)
+                else:
+                    w.failed('Nothing was sent')
             if sent:
                 flash('Sent to the Checker: ' + ', '.join(ui.esc(x) for x in sent) + '.')
                 st.session_state.pop('nach_run', None)
@@ -146,15 +170,20 @@ def _review(run, user, role, go):
             may_send = can(role, 'nach.run.send')
             if st.button('Send for review (no File 1)' if approval else 'Close as checked (nothing for AllCloud)',
                          disabled=not ok or not may_send):
-                try:
-                    nach.generate(rid, decisions, user, review_only=True)
-                    st.session_state.pop('nach_run', None)
-                    flash(f"<b>{ui.esc(nach.run_label(run))}</b> sent to the Checker for review (0 rows for AllCloud)." if approval
-                          else f"<b>{ui.esc(nach.run_label(run))}</b> closed as checked: nothing for AllCloud.")
-                    go('NACH · Home')
-                    st.rerun()
-                except nach.NachError as e:
-                    st.error(str(e))
+                with ui.Working('Sending for review' if approval else 'Closing the run') as w:
+                    try:
+                        w.step('Creating the files…')
+                        nach.generate(rid, decisions, user, review_only=True)
+                        st.session_state.pop('nach_run', None)
+                        text = (f"<b>{ui.esc(nach.run_label(run))}</b> sent to the Checker for review (0 rows for AllCloud)." if approval
+                                else f"<b>{ui.esc(nach.run_label(run))}</b> closed as checked: nothing for AllCloud.")
+                        w.done(text, toast=False)   # flash() below shows the note
+                        flash(text)
+                        go('NACH · Home')
+                        st.rerun()
+                    except nach.NachError as e:
+                        w.failed('Not sent')
+                        st.error(str(e))
         else:
             ok = st.checkbox(f"I have checked this run: {sm['Rows ready for AllCloud']} rows go to File 1.", key='rv_' + rid)
             approval = nach.approval_on()
@@ -162,16 +191,21 @@ def _review(run, user, role, go):
             if not may_send:
                 st.caption('Your role can make runs but not send them for approval.')
             if st.button('Send for approval' if approval else 'Create the files', type='primary', disabled=not ok or not may_send):
-                try:
-                    nach.generate(rid, decisions, user)
-                    st.session_state.pop('nach_run', None)
-                    st.session_state.nh_pick_want = rid
-                    flash(f"<b>{ui.esc(nach.run_label(run))}</b> sent to the Checker. File 1 appears under the run on NACH home once approved."
-                          if approval else f"Files for <b>{ui.esc(nach.run_label(run))}</b> are ready (approval is switched off).")
-                    go('NACH · Home')
-                    st.rerun()
-                except nach.NachError as e:
-                    st.error(str(e))
+                with ui.Working('Sending for approval' if approval else 'Creating the files') as w:
+                    try:
+                        w.step('Creating File 1, File 2 and File 3…')
+                        nach.generate(rid, decisions, user)
+                        st.session_state.pop('nach_run', None)
+                        st.session_state.nh_pick_want = rid
+                        text = (f"<b>{ui.esc(nach.run_label(run))}</b> sent to the Checker. File 1 appears under the run on NACH home once approved."
+                                if approval else f"Files for <b>{ui.esc(nach.run_label(run))}</b> are ready (approval is switched off).")
+                        w.done(text, toast=False)   # flash() below shows the note
+                        flash(text)
+                        go('NACH · Home')
+                        st.rerun()
+                    except nach.NachError as e:
+                        w.failed('Not sent')
+                        st.error(str(e))
         _discard(run, user, role)
 
 

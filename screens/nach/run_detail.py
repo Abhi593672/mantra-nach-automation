@@ -102,12 +102,15 @@ def _next_step(run, user, role, owner, go):
             if not run.get('f1_dl'):
                 st.caption('Download File 1, upload it into AllCloud, then mark it here.')
             if st.button('Mark as uploaded to AllCloud', type='primary', width='stretch', key='mk_' + rid, disabled=not run.get('f1_dl')):
-                try:
-                    nach.mark_uploaded(rid, user)
-                    flash(f'<b>{ui.esc(nach.run_label(run))}</b> marked as uploaded to AllCloud.')
-                    st.rerun()
-                except nach.NachError as e:
-                    st.error(str(e))
+                with ui.Working('Marking as uploaded to AllCloud') as w:
+                    try:
+                        nach.mark_uploaded(rid, user)
+                        w.done(f'{nach.run_label(run)} marked as uploaded to AllCloud.', toast=False)
+                        flash(f'<b>{ui.esc(nach.run_label(run))}</b> marked as uploaded to AllCloud.')
+                        st.rerun()
+                    except nach.NachError as e:
+                        w.failed('Not marked')
+                        st.error(str(e))
     if status == 'REVIEW' and can(role, 'nach.run.create') and (user == owner or can(role, 'nach.drafts.all')):
         if st.button('Continue this draft', type='primary', width='stretch', key='cd_' + rid):
             st.session_state.nach_run = rid

@@ -62,8 +62,10 @@ def save_upload(f):
 
 
 def flash(text, kind='good'):
-    """A message that survives the page reload after an action."""
+    """A message that survives the page reload after an action, also shown as a short note in the corner."""
     st.session_state.nach_flash = (text, kind)
+    if kind != 'bad':
+        ui.toast_next(text)
 
 
 def show_flash():
