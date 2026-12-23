@@ -17,11 +17,11 @@ PASSWORD_RULE = 'At least 10 characters, with a capital letter, a number and a s
 
 def login_panel():
     """The left half of the sign-in and invite pages; returns the right column."""
-    left, gap, right = st.columns([1.1, 0.12, 1])
+    left, right = st.columns(2, gap='large', vertical_alignment='center')   # the form sits level with the middle of the panel
     with left:
         st.markdown(f'<div class="mc-login-left"><div class="mc-logo">{ui.logo_html(56)}</div>'
                     '<div class="name">Collection Portal</div></div>', unsafe_allow_html=True)
-    return right
+    return right.container(key='mc_login_right')
 
 
 def invite_page(token):
