@@ -86,7 +86,7 @@ def watch_nach_runs():
 
 # ------------------------------------------------------------------ sidebar
 with st.sidebar:
-    st.markdown(f'<div class="mc-logo" style="margin:4px 0 6px">{ui.logo_html(30)}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="mc-logo" style="margin:0 0 0 10px;padding:0">{ui.logo_html(30)}</div>', unsafe_allow_html=True)
     pending = len(nach.runs_with_status('PENDING')) if access.can(role, 'nach.run.approve') else 0
     for title, items in GROUPS:
         vis = [(pid, lbl) for pid, lbl in items if can_view(role, pid)]

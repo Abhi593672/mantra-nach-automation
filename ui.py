@@ -24,18 +24,27 @@ header[data-testid="stHeader"] {background:transparent; height:3rem;}
 [data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapsedControl"] button {background:#006668 !important; color:#FFFFFF !important; border-radius:8px;}
 [data-testid="stExpandSidebarButton"] *, [data-testid="stSidebarCollapsedControl"] * {fill:#FFFFFF !important; color:#FFFFFF !important;}
 /* spacing follows the Mantra design system: 4 / 8 / 16 / 24 / 40 px. Streamlit puts 16px between blocks. */
-.block-container {padding:2rem 2.5rem 4rem; max-width:1240px;}
+/* SPACING (Mantra design system): 4 tight pair · 8 parts of one item · 16 items in one group · 24 between groups · 40 page edge.
+   Things that belong together sit closer than things that do not (Gestalt proximity); every box has equal padding
+   on all four sides (common region). The page itself has 40px on all four sides. */
+.block-container {padding:40px !important; max-width:none;}
+[data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] {gap:24px;}
+[data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > [data-testid="stHorizontalBlock"],
+[data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {column-gap:24px;}
+/* the page-wide style block takes no space, so the first line of every page sits exactly 40px from the top */
+[data-testid="stElementContainer"]:has(> [data-testid="stMarkdown"] style), [data-testid="stElementContainer"]:has(style.mc-css) {position:absolute !important; width:0; height:0; overflow:hidden;}
 section[data-testid="stSidebar"] {background:#006668;}
 section[data-testid="stSidebar"] * {color:#FFFFFF;}
-section[data-testid="stSidebar"] .navhead {font-size:12px; font-weight:600; color:#FFFFFF !important; opacity:.85; margin:24px 10px 8px;}
+section[data-testid="stSidebar"] .navhead {font-size:12px; font-weight:600; color:#FFFFFF !important; opacity:.85; margin:24px 10px 4px;}
 section[data-testid="stSidebar"] .stButton>button {width:100%; justify-content:flex-start; text-align:left; background:transparent; border:0; color:#FFFFFF; font-size:14px; font-weight:400; padding:6px 10px; min-height:38px;}
 section[data-testid="stSidebar"] .stButton>button div, section[data-testid="stSidebar"] .stButton>button p {justify-content:flex-start; text-align:left; width:100%;}
 section[data-testid="stSidebar"] .stButton {margin-bottom:-12px;}
-section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {padding-top:0.5rem;}
+section[data-testid="stSidebar"] [data-testid="stSidebarHeader"] {position:absolute; right:0; top:0; z-index:2; height:auto; padding:16px;}
+section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {padding:40px 10px !important;}   /* + the 30px Streamlit already gives = 40px */
 section[data-testid="stSidebar"] .stButton>button:hover {background:rgba(255,255,255,.12); color:#FFFFFF;}
 section[data-testid="stSidebar"] .stButton>button[kind="primary"] {background:#FFFFFF; color:#006668; font-weight:600;}
 section[data-testid="stSidebar"] .stButton>button[kind="primary"] p {color:#006668;}
-section[data-testid="stSidebar"] .sidefoot {font-size:12px; line-height:1.6; color:#FFFFFF !important; margin:24px 10px 8px;}
+section[data-testid="stSidebar"] .sidefoot {font-size:12px; line-height:1.6; color:#FFFFFF !important; margin:24px 10px 0;}
 .stButton>button[kind="primary"], .stDownloadButton>button[kind="primary"], .stFormSubmitButton>button {background:#006668; border-color:#006668; color:#FFFFFF;}
 .stButton>button[kind="primary"]:hover, .stDownloadButton>button[kind="primary"]:hover, .stFormSubmitButton>button:hover {background:#2B5B53; border-color:#2B5B53; color:#FFFFFF;}
 .stButton>button, .stDownloadButton>button {border-radius:10px; min-height:42px; font-weight:600;}
@@ -44,13 +53,17 @@ section[data-testid="stSidebar"] .sidefoot {font-size:12px; line-height:1.6; col
 [data-testid="stMain"] [data-testid="stBaseButton-tertiary"] p {color:#006668 !important; font-weight:600;}
 [data-testid="stMain"] [data-testid="stBaseButton-tertiary"]:hover, [data-testid="stMain"] [data-testid="stBaseButton-tertiary"]:hover p {color:#2B5B53 !important; text-decoration:underline;}
 /* boxes: white, Warm Grey border, the same padding everywhere (st.container(border=True), expanders, forms) */
-[data-testid="stMain"] [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"] {background:#FFFFFF; border-color:#E5E7DF !important; border-radius:10px; padding:20px 24px !important;}
+[data-testid="stMain"] [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"] {background:#FFFFFF; border-color:#E5E7DF !important; border-radius:10px; padding:24px !important;}
 [data-testid="stMain"] [data-testid="stExpander"] details {background:#FFFFFF; border-color:#E5E7DF; border-radius:10px;}
-[data-testid="stMain"] [data-testid="stForm"] {background:#FFFFFF; border-color:#E5E7DF; border-radius:10px; padding:20px 24px;}
+[data-testid="stMain"] [data-testid="stForm"] {background:#FFFFFF; border-color:#E5E7DF; border-radius:10px; padding:24px;}
+/* a form that already sits inside a box or a fold-out is part of that group: no second border (one box per group) */
+[data-testid="stMain"] [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"] [data-testid="stForm"], [data-testid="stMain"] [data-testid="stExpander"] [data-testid="stForm"] {border:0; padding:0; background:transparent;}
+/* headings start flush with their box or column, so the padding above them is exactly the box padding */
+[data-testid="stMain"] [data-testid="stHeading"] h2, [data-testid="stMain"] [data-testid="stHeading"] h3 {padding-top:0;}
 .mc-kicker {font-size:13px; font-weight:600; color:#ED145B;}
 /* Streamlit pulls every markdown block up by 16px (margin-bottom:-16px); our blocks give it back so the
    normal 16px gap between blocks holds. The page header gets 8px more (24px, a section gap). */
-.mc-head {margin-bottom:24px;}
+.mc-head {margin-bottom:16px;}   /* + the 24px between groups, less Streamlit's -16px = 24px under the header */
 /* the hidden "stay signed in" helper takes no space, so the first page after sign-in starts at the same height */
 .st-key-mc_login_keeper {position:absolute !important; width:0; height:0; overflow:hidden;}
 .mc-cards, .mc-banner, .mc-steps, .mc-flow, .mc-tl {margin-bottom:16px !important;}
@@ -60,20 +73,20 @@ section[data-testid="stSidebar"] .sidefoot {font-size:12px; line-height:1.6; col
 .mc-card {background:#FFFFFF; border:1px solid #E5E7DF; border-radius:10px; padding:16px;}
 .mc-card .l {font-size:12px; color:#333333;} .mc-card .v {font-size:22px; font-weight:600; margin-top:8px;} .mc-card .s {font-size:12px; color:#333333; margin-top:4px;}
 .mc-pill {display:inline-block; font-size:12px; font-weight:600; border-radius:20px; padding:4px 10px;}
-.mc-banner {border-radius:10px; padding:12px 16px; font-size:14px; line-height:1.5; margin:0;}
-.mc-steps {display:flex; flex-wrap:wrap; gap:10px; align-items:center; background:#FFFFFF; border:1px solid #E5E7DF; border-radius:10px; padding:12px 16px; margin:0;}
+.mc-banner {border-radius:10px; padding:12px 16px; min-height:42px; box-sizing:border-box; font-size:14px; line-height:1.5; margin:0;}
+.mc-steps {display:flex; flex-wrap:wrap; gap:8px; align-items:center; background:#FFFFFF; border:1px solid #E5E7DF; border-radius:10px; padding:16px; margin:0;}
 .mc-steps .st {display:inline-flex; align-items:center; gap:8px; font-size:12px; font-weight:600;}
 .mc-steps .dot {width:20px; height:20px; border-radius:10px; display:inline-flex; align-items:center; justify-content:center; font-size:11px;}
 .mc-flow {display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:16px;}
-.mc-flow div {background:#E7F0EB; border-radius:10px; padding:12px 14px; font-size:13px; line-height:1.5; color:#333333;}
+.mc-flow div {background:#E7F0EB; border-radius:10px; padding:16px; font-size:13px; line-height:1.5; color:#333333;}
 .mc-flow b {color:#006668;}
-.mc-login-left {background:#006668; color:#FFFFFF; border-radius:16px; padding:40px; min-height:480px;
+.mc-login-left {background:#006668; color:#FFFFFF; border-radius:16px; padding:40px; min-height:calc(100vh - 80px);
   display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; text-align:center;}
 .mc-login-left .mc-logo img {height:56px !important;}
 .mc-login-left .name {color:#FFFFFF; font-size:17px; font-weight:600; line-height:24px;}
 .mc-logo {display:inline-block; padding:8px 0;}
 .mc-tl {list-style:none; margin:0; padding:0;}
-.mc-tl li {position:relative; padding:0 0 12px 22px; font-size:14px; line-height:1.45; color:#333333;}
+.mc-tl li {position:relative; padding:0 0 16px 24px; font-size:14px; line-height:1.45; color:#333333;}
 .mc-tl li:before {content:''; position:absolute; left:4px; top:5px; width:10px; height:10px; border-radius:5px; background:#006668;}
 .mc-tl li:after {content:''; position:absolute; left:8px; top:17px; bottom:0; width:2px; background:#E5E7DF;}
 .mc-tl li:last-child:after {display:none;}

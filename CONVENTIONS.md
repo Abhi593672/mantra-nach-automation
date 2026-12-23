@@ -57,6 +57,11 @@ the pattern of the neighbouring file rather than inventing a new one.
 * Keep Streamlit state minimal: widget keys are unique per item (`'ap_ok_' + rid`); never set a widget's
   `st.session_state` value after the widget is drawn in the same run (use a "next" key read before drawing).
 * No duplicate helpers, queries or API calls: search for an existing one first (`grep -rn`).
+* Spacing (the Mantra design system; all of it lives in `ui.py`, never inline on a page):
+  4px tight pair (label above a title) · 8px parts of one item (field label and box) · 16px items in one group
+  (fields of a form, cards in a row) · 24px between groups (header to first box, box to box) · 40px page edge,
+  the same on all four sides. A gap inside a group is always smaller than the gap between groups. Each group is
+  one white box (`st.container(border=True)`) with 24px padding on all sides; do not put a box inside a box.
 
 ## 6. Before every push (review checklist)
 
