@@ -62,6 +62,12 @@ the pattern of the neighbouring file rather than inventing a new one.
   (fields of a form, cards in a row) · 24px between groups (header to first box, box to box) · 40px page edge,
   the same on all four sides. A gap inside a group is always smaller than the gap between groups. Each group is
   one white box (`st.container(border=True)`) with 24px padding on all sides; do not put a box inside a box.
+* Page patterns (all helpers in `ui.py`): the page's main action is a primary button at the top right; an upload or a
+  form for one action opens in a pop-up (`st.dialog`); a destructive action asks for a reason, then confirms.
+  Explanations go behind an (i) (`ui.info`, the page subtitle); guidance needed while acting is shown with `ui.hint`.
+  Lists that open an item use `ui.clickable_table` (click anywhere on a row; a chevron is the cue). Filters and search
+  sit directly above their table, not in a box. Results and errors also show as a note at the top right (`ui.Working`,
+  `ui.toast_next`). Icons: Material Symbols, thin weight, one size.
 
 ## 6. Before every push (review checklist)
 

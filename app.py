@@ -97,11 +97,11 @@ with st.sidebar:
                       help='Show the full menu' if mini else 'Fold the menu to icons'):
         st.session_state.nav_mini = not mini; st.rerun()
     pending = len(nach.runs_with_status('PENDING')) if access.can(role, 'nach.run.approve') else 0
-    for title, items in GROUPS:
+    for _title, items in GROUPS:
         vis = [(pid, lbl) for pid, lbl in items if can_view(role, pid)]
         if not vis:
             continue
-        st.markdown(f'<div class="navhead">{title}</div>', unsafe_allow_html=True)
+        st.markdown('<div class="navgap"></div>', unsafe_allow_html=True)    # a thin line between groups, no heading
         for pid, lbl in vis:
             text = lbl + (f'  ({pending})' if pid == 'NACH · Approvals' and pending else '')
             if st.button(text, key='nav_' + pid, type='primary' if page == pid else 'secondary', width='stretch',
@@ -112,21 +112,25 @@ with st.sidebar:
         ids = [s['id'] for s in sessions]
         if ids:
             cur = st.session_state.get('sid') if st.session_state.get('sid') in ids else ids[0]
-            st.markdown('<div class="navhead">UPI session</div>', unsafe_allow_html=True)
+            st.markdown('<div class="navgap"></div>', unsafe_allow_html=True)
             st.session_state.sid = st.selectbox('UPI session', ids, index=ids.index(cur), label_visibility='collapsed',
                                                 format_func=lambda i: f"{i} · {STATUS_ICON.get(next(s['status'] for s in sessions if s['id'] == i), '')}")
+    st.markdown('<div class="navgap"></div>', unsafe_allow_html=True)
+    me = st.session_state.get('name') or user
+    initials = ''.join(w[0] for w in me.split()[:2]).upper() or '?'
     helpdesk = db.get_setting('help_contact', '')
-    st.markdown(f'<div class="sidefoot">Signed in as <b>{ui.esc(st.session_state.get("name") or user)}</b> · {ui.esc(role)}<br>Collection Portal v1.0'
-                + (f'<br>Help: {ui.esc(helpdesk)}' if helpdesk else '') + '</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="mc-user" title="{ui.esc(me)} · {ui.esc(role)}"><div class="av">{ui.esc(initials)}</div>'
+                f'<div class="tx"><div class="nm">{ui.esc(me)}</div><div class="rl">{ui.esc(role)}</div>'
+                + (f'<div class="rl">Help: {ui.esc(helpdesk)}</div>' if helpdesk else '') + '</div></div>', unsafe_allow_html=True)
     if st.button('Sign out', key='logout', width='stretch', icon=':material/logout:', help='Sign out' if mini else None):
-        auth.sign_out('Signed out'); st.rerun()
+        auth.confirm_sign_out()
 
 if page == 'home' or page.startswith('NACH'):   # UPI screens are never refreshed by NACH changes
     watch_nach_runs()
 
 # ------------------------------------------------------------------ home
 if page == 'home':
-    ui.header('Welcome', f"Hello, {st.session_state.get('name') or user}", 'Your work for today.')
+    ui.header('Dashboard', f"Hello, {st.session_state.get('name') or user}", 'Your work for today.')
     todo = []
     if access.can(role, 'nach.run.approve'):
         for rid in nach.runs_with_status('PENDING'):
@@ -137,7 +141,7 @@ if page == 'home':
                 continue      # each person sees only their own runs here
             if r['status'] == 'REVIEW':
                 todo.append((f"NACH run {r['id']} is a draft" + (f' (sent back: "{r["comment"]}")' if r.get('comment') else '') +
-                             '. Review it and send it for approval, or discard it.', 'NACH · New Run'))
+                             '. Review it and send it for approval, or delete it.', 'NACH · New Run'))
             else:
                 todo.append((f"NACH run {r['id']} is approved. Download File 1, upload it into AllCloud, then mark it as uploaded.", 'NACH · Run'))
     for i, (text, target) in enumerate(todo[:6]):

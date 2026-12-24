@@ -4,8 +4,8 @@ import streamlit as st
 from engine import access, db
 
 GROUPS = [
-    ('Overview', [('home', 'Home')]),
-    ('ICICI NACH upload', [('NACH · Home', 'NACH home'), ('NACH · Runs', 'All runs'), ('NACH · New Run', 'New run'),
+    ('Overview', [('home', 'Dashboard')]),
+    ('ICICI NACH upload', [('NACH · Home', 'NACH home'), ('NACH · Runs', 'All runs'), ('NACH · New Run', 'Upload ICICI file'),
                            ('NACH · Approvals', 'Approvals'), ('NACH · Master Upload', 'LAN master')]),
     ('UPI reconciliation', [('Daily Session', "Today's session"), ('WhatsApp Download', 'WhatsApp payments'), ('Downloaded Payments', 'Screenshots & OCR'),
                             ('Start Matching', 'Start matching'), ('Results', 'Results'), ('Reports', 'Output files'), ('Session History', 'Session history')]),
@@ -17,7 +17,7 @@ OLD_PAGES = {'NACH · Dashboard': 'NACH · Home', 'NACH · Output Files': 'NACH 
              'NACH · ICICI File Upload': 'NACH · New Run', 'NACH · Review': 'NACH · New Run'}
 LABEL = {pid: lbl for _, items in GROUPS for pid, lbl in items}
 ICONS = {   # Material icons shown before each menu item (and alone when the menu is folded)
-    'home': 'home', 'NACH · Home': 'dashboard', 'NACH · Runs': 'list_alt', 'NACH · New Run': 'upload_file',
+    'home': 'space_dashboard', 'NACH · Home': 'grid_view', 'NACH · Runs': 'list_alt', 'NACH · New Run': 'upload_file',
     'NACH · Approvals': 'fact_check', 'NACH · Master Upload': 'database',
     'Daily Session': 'today', 'WhatsApp Download': 'chat', 'Downloaded Payments': 'image_search', 'Start Matching': 'join_inner',
     'Results': 'checklist', 'Reports': 'description', 'Session History': 'history',
