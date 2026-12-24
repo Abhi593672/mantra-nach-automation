@@ -34,18 +34,18 @@ def render(user, role, go):
         if runs:
             _zip_dialog(runs, span, user)
         else:
-            st.toast('No runs match these filters, so there is nothing to download.', icon=':material/info:')
+            st.toast('No results match these filters, so there is nothing to download.', icon=':material/info:')
     if not runs:
-        st.info('No runs match these filters.' if span != 'all dates' else 'No runs yet. Upload an ICICI file to make one.')
+        st.info('No results match these filters.' if span != 'all dates' else 'No results yet. Upload an ICICI file to make one.')
         return
     t = archive.totals(runs)
     with kpis:
-        ui.cards([('Runs', t['Runs'], f'collection {span}'),
+        ui.cards([('Results', t['Results'], f'collection {span}'),
                   ('In File 1 for AllCloud', t['Rows in File 1'], inr(t['Amount in File 1 (₹)'])),
                   ('Waiting for approval', t['Waiting for approval'], '', 'warn' if t['Waiting for approval'] else ''),
                   ('Approved, not in AllCloud yet', t['Approved, not marked in AllCloud'], '',
                    'warn' if t['Approved, not marked in AllCloud'] else '')])
-    ui.hint('Click a row to open the run: its details, who did what and when, and every file to download.')
+    ui.hint('Click a row to open the result: its details, who did what and when, and every file to download.')
     i = ui.clickable_table([_row(r) for r in runs], 'runs_table', widths={'Status': 150})
     if i is not None:
         open_run(runs[i]['id'], go)
@@ -55,7 +55,7 @@ def _filtered():
     """(runs, words for the period) from the filters at the top; runs is None when the dates are wrong."""
     # the filters sit plainly above the table (no box)
     c0, c1, c2, c3 = st.columns([1.6, 1.1, 0.7, 1.3])
-    q = c0.text_input('Search', key='rl_q', placeholder='Run ID, file name or product')
+    q = c0.text_input('Search', key='rl_q', placeholder='Result ID, file name or product')
     choice = c1.selectbox('Collection date', PERIODS, key='rl_period')
     product = c2.selectbox('Product', ['All', *nach.PRODUCTS], key='rl_product')
     status = c3.selectbox('Status', list(STATUS_FILTER), key='rl_status')
@@ -95,7 +95,7 @@ def _row(r):
     in_f1 = r['status'] in archive.IN_FILE1_STATES
     sm = r['summary'] or {}
     return {
-        'Run ID': r['id'], 'Product': r.get('product') or '',
+        'Result ID': r['id'], 'Product': r.get('product') or '',
         'Collection date': nach.collection_text(r.get('coll_from') or '', r.get('coll_to') or ''),
         'Rows': str(r.get('n_rows') or ''), 'In File 1': str(sm.get('Rows ready for AllCloud', '')) if in_f1 else '',
         'Amount': inr(sm.get('Amount ready for AllCloud (₹)')) if in_f1 else '',
@@ -107,13 +107,13 @@ def _row(r):
 
 @st.dialog('Download files', width='large')
 def _zip_dialog(runs, span, user):
-    st.markdown(f'**All files of the {len(runs)} run(s) listed** (collection {span}).')
-    ui.hint('One ZIP: a Summary sheet, one combined File 1 of the approved runs, and a folder per collection date and run '
-            'with its files (File 1 only for approved runs) and the original ICICI file.')
+    st.markdown(f'**All files of the {len(runs)} result(s) listed** (collection {span}).')
+    ui.hint('One ZIP: a Summary sheet, one combined File 1 of the approved results, and a folder per collection date and result '
+            'with its files (File 1 only for approved results) and the original ICICI file.')
     sig = (span, tuple(r['id'] + r['status'] for r in runs))
     ready = st.session_state.get('rl_zip')
     if not (ready and ready[0] == sig):
-        with ui.Working(f'Preparing the ZIP of {len(runs)} run(s)') as w:
+        with ui.Working(f'Preparing the ZIP of {len(runs)} result(s)') as w:
             w.step('Collecting the files and writing the Summary sheet…')
             name = 'NACH_runs_' + span.replace(' ', '_') + '.zip'
             path, n = archive.build_zip(runs, os.path.join(tempfile.mkdtemp(), name))
@@ -123,4 +123,4 @@ def _zip_dialog(runs, span, user):
     with open(path, 'rb') as fh:
         st.download_button(f'Download ZIP ({n} files)', fh.read(), os.path.basename(path), type='primary', width='stretch',
                            icon=':material/download:',
-                           on_click=lambda: db.audit(user, '', 'NACH files downloaded (ZIP)', f'{span}: {len(runs)} runs, {n} files'))
+                           on_click=lambda: db.audit(user, '', 'NACH files downloaded (ZIP)', f'{span}: {len(runs)} results, {n} files'))

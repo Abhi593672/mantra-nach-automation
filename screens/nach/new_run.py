@@ -1,6 +1,7 @@
 """Upload ICICI file: upload one or more ICICI files (SBL, SGL or both) in a pop-up, check each draft, then send it for
 approval or delete it."""
 import os
+import re
 import tempfile
 
 import pandas as pd
@@ -86,7 +87,7 @@ def _upload_dialog(user):
         elif good:
             w.done(f'{good} of {len(results)} files checked. See the messages on the page.', toast=False)
         elif any(r[0] == 'bad' for r in results):
-            w.failed('No new run was made. See the message on the page.')
+            w.failed('No new result was made. See the message on the page.')
         else:
             w.done('This file was handled before. See the page.', toast=False)
     st.session_state.nr_results = results
@@ -104,7 +105,7 @@ def _results(go):
         c1, c2 = st.columns([5, 1], vertical_alignment='center')
         with c1:
             ui.banner(ui.esc(text), kind)
-        if c2.button('Open that run', key=f'nr_open_{i}', type='primary', width='stretch'):
+        if c2.button('Open that result', key=f'nr_open_{i}', type='primary', width='stretch'):
             st.session_state.pop('nr_results', None)
             open_run(earlier, go)
     if results and not any(r[2] for r in results):
@@ -189,20 +190,20 @@ def _review(drafts, user, role, go):
         empty = not sm['Rows ready for AllCloud']
         label = ('Send for review' if approval else 'Close as checked') if empty else ('Send for approval' if approval else 'Create the files')
         if c.button(label, key='send_' + rid, type='primary', width='stretch', disabled=not may_send,
-                    help=None if may_send else 'Your role can make runs but not send them for approval.'):
+                    help=None if may_send else 'Your role can make results but not send them for approval.'):
             _send_dialog(run, decisions, user, go, empty, approval, sm['Rows ready for AllCloud'])
 
 
-@st.dialog('Send this run?')
+@st.dialog('Send this result?')
 def _send_dialog(run, decisions, user, go, empty, approval, n_file1):
     label = nach.run_label(run)
     if empty:
         st.markdown(f'**Nothing goes to AllCloud from {ui.esc(label)}.** '
-                    + ('A Checker confirms nothing was missed.' if approval else 'The run is closed as checked.'))
+                    + ('A Checker confirms nothing was missed.' if approval else 'The result is closed as checked.'))
     else:
         st.markdown(f'**{n_file1:,} rows** of {ui.esc(label)} go to File 1. '
                     + ('A Checker must approve before File 1 can be downloaded.' if approval else 'File 1 is ready at once (approval is off).'))
-    ok = st.checkbox('I have checked this run.')
+    ok = st.checkbox('I have checked this result.')
     a, b = st.columns(2)
     if a.button('Cancel', width='stretch'):
         st.rerun()
@@ -217,7 +218,7 @@ def _send_dialog(run, decisions, user, go, empty, approval, n_file1):
                     text = (f"<b>{ui.esc(label)}</b> sent to the Checker for review (0 rows for AllCloud)." if approval
                             else f"<b>{ui.esc(label)}</b> closed as checked: nothing for AllCloud.")
                 else:
-                    text = (f"<b>{ui.esc(label)}</b> sent to the Checker. File 1 appears under the run on NACH home once approved."
+                    text = (f"<b>{ui.esc(label)}</b> sent to the Checker. File 1 appears under the result on NACH home once approved."
                             if approval else f"Files for <b>{ui.esc(label)}</b> are ready (approval is switched off).")
                 w.done(text, toast=False)   # flash() below shows the note
                 flash(text)
@@ -242,7 +243,7 @@ def _delete_dialog(run, user, role):
             st.session_state.del_step = 'confirm'; st.session_state.del_why = why.strip()
             st.rerun(scope='fragment')
         return
-    st.markdown(f'Delete **{ui.esc(label)}**? It cannot be sent afterwards. It stays in All runs as Deleted, with your reason:')
+    st.markdown(f'Delete **{ui.esc(label)}**? It cannot be sent afterwards. It stays in All results as Deleted, with your reason:')
     st.markdown(f"> {ui.esc(st.session_state.get('del_why', ''))}")
     a, b = st.columns(2)
     if a.button('Back', width='stretch'):
@@ -251,7 +252,7 @@ def _delete_dialog(run, user, role):
         try:
             nach.discard(run['id'], user, can(role, 'nach.drafts.all'), st.session_state.get('del_why', ''))
             st.session_state.pop('nach_run', None); st.session_state.pop('del_step', None)
-            flash(f"Draft <b>{ui.esc(label)}</b> deleted. It stays in All runs as Deleted.", 'warn')
+            flash(f"Draft <b>{ui.esc(label)}</b> deleted. It stays in All results as Deleted.", 'warn')
             ui.toast_next(f'Draft {label} deleted.')
             st.rerun()
         except nach.NachError as e:
@@ -283,8 +284,8 @@ def _already_in_allcloud(rows):
     done = [r for r in rows if r['ok_for_file1'] and 'Already in File 1' in r['dup_reason']]
     if not done:
         return
-    runs = sorted({x.strip() for r in done for x in r['dup_reason'].split('Already in File 1 of run')[-1].split(',')})
-    with st.expander(f"{len(done)} collected row(s) are already in AllCloud (run {', '.join(runs)}) and are left out automatically"):
+    runs = sorted({x.strip() for r in done for x in re.split(r'Already in File 1 of (?:run|result)', r['dup_reason'])[-1].split(',')})
+    with st.expander(f"{len(done)} collected row(s) are already in AllCloud (result {', '.join(runs)}) and are left out automatically"):
         st.dataframe(pd.DataFrame([{'Transaction ID': r['txn'], 'LAN ID': r['lan'], 'Amount': r['amount'], 'Date': r['date']} for r in done]),
                      hide_index=True, width='stretch')
 

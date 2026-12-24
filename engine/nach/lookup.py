@@ -57,7 +57,7 @@ def find(q: str) -> list:
         label = run_label(run)
         for r in json.loads(run['rows'] or '[]'):
             if match(r):
-                out.append({'Run': run['id'], 'Collection': label, 'Run status': STATUS_TEXT.get(run['status'], run['status']),
+                out.append({'Result ID': run['id'], 'Collection': label, 'Result status': STATUS_TEXT.get(run['status'], run['status']),
                             'Transaction ID': r['txn'], 'Reference ID': r['umrn'], 'LAN ID': r['lan'],
                             'Customer': r['orig'][3] if len(r['orig']) > 3 else '', 'Amount': r['amount'],
                             'Date': r['date'], 'Result': _result(r, run['status'])})

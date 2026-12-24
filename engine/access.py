@@ -23,23 +23,23 @@ CATALOG = [
     ('NACH home', [
         ('nach.home.view', 'Open NACH home (waiting for you, find a transaction)'),
     ]),
-    ('All runs and run details', [
-        ('nach.runs.view', 'Open All runs and a run’s details'),
-        ('nach.files.download', 'Download a run’s files (File 1 only after approval)'),
-        ('nach.zip.download', 'Download the ZIP of many runs'),
+    ('All results and result details', [
+        ('nach.runs.view', 'Open All results and a result’s details'),
+        ('nach.files.download', 'Download a result’s files (File 1 only after approval)'),
+        ('nach.zip.download', 'Download the ZIP of many results'),
     ]),
-    ('New run (maker)', [
-        ('nach.new.view', 'Open New run'),
-        ('nach.run.create', 'Upload ICICI files and make runs'),
-        ('nach.run.send', 'Send own runs for approval'),
-        ('nach.run.mark_uploaded', 'Mark own approved runs as uploaded to AllCloud'),
+    ('Upload ICICI file (maker)', [
+        ('nach.new.view', 'Open Upload ICICI file'),
+        ('nach.run.create', 'Upload ICICI files and make results'),
+        ('nach.run.send', 'Send own results for approval'),
+        ('nach.run.mark_uploaded', 'Mark own approved results as uploaded to AllCloud'),
         ('nach.drafts.all', 'Continue or discard anyone’s draft'),
     ]),
     ('Approvals (checker)', [
         ('nach.approvals.view', 'Open Approvals'),
-        ('nach.run.approve', 'Approve runs'),
-        ('nach.run.send_back', 'Send runs back to fix'),
-        ('nach.run.reject', 'Reject runs'),
+        ('nach.run.approve', 'Approve results'),
+        ('nach.run.send_back', 'Send results back to fix'),
+        ('nach.run.reject', 'Reject results'),
     ]),
     ('LAN master', [
         ('nach.master.view', 'Open LAN master'),
@@ -58,7 +58,7 @@ CATALOG = [
         ('admin.roles', 'Create and change roles and permissions'),
         ('admin.settings', 'Change settings'),
         ('admin.log', 'See the activity log'),
-        ('nach.run.hand_over', 'Hand a NACH run to another person'),
+        ('nach.run.hand_over', 'Hand a NACH result to another person'),
     ]),
 ]
 ALL = [p for _, items in CATALOG for p, _ in items]
@@ -78,14 +78,14 @@ PAGES = {
 
 # the roles the portal starts with: exactly the access they had before roles became editable
 DEFAULT_ROLES = {
-    'Operations': ('Prepares NACH runs and marks them uploaded to AllCloud.', [
+    'Operations': ('Prepares NACH results and marks them uploaded to AllCloud.', [
         'nach.home.view', 'nach.runs.view', 'nach.files.download', 'nach.zip.download', 'nach.new.view', 'nach.run.create',
         'nach.run.send', 'nach.run.mark_uploaded', 'nach.master.view', 'nach.master.edit',
         'upi.session.view', 'upi.results.view', 'upi.ac', 'upi.whatsapp', 'upi.match']),
-    'Checker': ('Checks and approves NACH runs.', [
+    'Checker': ('Checks and approves NACH results.', [
         'nach.home.view', 'nach.runs.view', 'nach.files.download', 'nach.zip.download', 'nach.approvals.view',
         'nach.run.approve', 'nach.run.send_back', 'nach.run.reject', 'upi.results.view']),
-    'Accounts': ('Sees NACH runs; uploads bank statements for UPI.', [
+    'Accounts': ('Sees NACH results; uploads bank statements for UPI.', [
         'nach.home.view', 'nach.runs.view', 'nach.files.download', 'nach.zip.download',
         'upi.session.view', 'upi.results.view', 'upi.bank']),
 }

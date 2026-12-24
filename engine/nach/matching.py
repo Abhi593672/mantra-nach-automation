@@ -95,7 +95,7 @@ def mark_duplicates(rows: list, already_uploaded: dict) -> None:
         if r['txn'] in already_uploaded:
             r['dup_group'] = r['txn']
             runs = ', '.join(sorted(set(already_uploaded[r['txn']])))
-            r['dup_reason'] = (r['dup_reason'] + '; ' if r['dup_reason'] else '') + 'Already in File 1 of run ' + runs
+            r['dup_reason'] = (r['dup_reason'] + '; ' if r['dup_reason'] else '') + 'Already in File 1 of result ' + runs
     seen = set()
     for r in rows:
         if r['dup_group'] and r['ok_for_file1']:
@@ -135,7 +135,7 @@ def file1_breakdown(rows: list, master_lans: int) -> dict:
                       f"{len(groups['no_lan'])} paid row(s) have UMRNs that are not in the LAN master. Download the unmatched "
                       'UMRNs (File 3), add their LANs on LAN master, then upload this ICICI file again.')
     elif not groups['ready'] and groups['already'] and not groups['no_lan']:
-        out['why'] = 'Every paid row with a LAN is already in AllCloud from an earlier run.'
+        out['why'] = 'Every paid row with a LAN is already in AllCloud from an earlier result.'
     elif not groups['ready']:
         out['why'] = 'No row in this file was paid (code 00), so nothing goes to AllCloud.'
     out['total'] = (len(rows), amt(rows))

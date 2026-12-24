@@ -63,7 +63,7 @@ def totals(runs: list) -> dict:
     already in an approved File 1), and drafts / discarded runs have no File 1."""
     f1 = [r['summary'] for r in runs if r['status'] in IN_FILE1_STATES]
     return {
-        'Runs': len(runs),
+        'Results': len(runs),
         'Rows in File 1': sum(x.get('Rows ready for AllCloud', 0) for x in f1),
         'Amount in File 1 (₹)': round(sum(x.get('Amount ready for AllCloud (₹)', 0) or 0 for x in f1), 2),
         'Waiting for approval': len([r for r in runs if r['status'] == RunStatus.PENDING]),
@@ -91,8 +91,8 @@ def run_files(run: dict) -> list:
 def _summary_xlsx(runs: list, path: str) -> str:
     wb = Workbook()
     ws = wb.active
-    ws.title = 'Runs'
-    head = ['Collection date', 'Uploaded', 'Run', 'Product', 'ICICI file', 'Maker', 'Checker', 'Status', 'Total rows', 'Paid (00)',
+    ws.title = 'Results'
+    head = ['Collection date', 'Uploaded', 'Result ID', 'Product', 'ICICI file', 'Maker', 'Checker', 'Status', 'Total rows', 'Paid (00)',
             'To AllCloud', 'Amount to AllCloud', 'Paid, LAN not found', 'Approved at', 'Uploaded to AllCloud by', 'Uploaded at']
     ws.append(head)
     for r in runs:
@@ -104,7 +104,7 @@ def _summary_xlsx(runs: list, path: str) -> str:
                    s.get('Paid, LAN not found', ''), r.get('approved_at') or '', r.get('uploaded_by') or '', r.get('uploaded_at') or ''])
     t = totals(runs)
     ws.append([])
-    ws.append(['Total', '', f"{t['Runs']} runs", '', '', '', '', '', '', '', t['Rows in File 1'], t['Amount in File 1 (₹)']])
+    ws.append(['Total', '', f"{t['Results']} results", '', '', '', '', '', '', '', t['Rows in File 1'], t['Amount in File 1 (₹)']])
     style(ws)
     wb.save(path)
     return path
