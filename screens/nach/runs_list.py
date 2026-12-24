@@ -1,4 +1,4 @@
-"""All runs: every NACH run in one table. Click a row to open it; download all files of the listed runs as one ZIP."""
+"""All runs: every NACH run in one table. Click anywhere on a row (or its "Open" column) to open it; download all files of the listed runs as one ZIP."""
 import os
 import tempfile
 from datetime import date, timedelta
@@ -30,14 +30,16 @@ def render(user, role, go):
               ('In File 1 for AllCloud', t['Rows in File 1'], inr(t['Amount in File 1 (₹)']), 'hi'),
               ('Waiting for approval', t['Waiting for approval'], '', 'warn' if t['Waiting for approval'] else ''),
               ('Approved, not in AllCloud yet', t['Approved, not marked in AllCloud'], '', 'warn' if t['Approved, not marked in AllCloud'] else '')])
-    st.caption('Click a row to open the run: its details, who did what and when, and every file to download.')
-    df = pd.DataFrame([_row(r) for r in runs])
-    pick = st.dataframe(df, hide_index=True, width='stretch', height=min(38 * (len(df) + 1) + 4, 560),
-                        on_select='rerun', selection_mode='single-row',
+    st.caption('Click anywhere on a row to open the run: its details, who did what and when, and every file to download.')
+    df = pd.DataFrame([{'Open': 'Open ›', **_row(r)} for r in runs])
+    table = df.style.map(lambda v: 'color:#006668; font-weight:600', subset=['Open'])   # reads as a link, Mantra green
+    pick = st.dataframe(table, hide_index=True, width='stretch', height=min(38 * (len(df) + 1) + 4, 560),
+                        on_select='rerun', selection_mode='single-cell',   # a click on any cell of a row opens that run
+                        column_config={'Open': st.column_config.TextColumn('', width='small', pinned=True)},   # stays in view when scrolling sideways
                         key=f"runs_table_{st.session_state.get('runs_table_n', 0)}")
-    rows = pick.selection.rows if pick and pick.selection else []
-    if rows:
-        open_run(runs[rows[0]]['id'], go)
+    cells = pick.selection.cells if pick and pick.selection else []
+    if cells:
+        open_run(runs[cells[0][0]]['id'], go)
     if can(role, 'nach.zip.download'):
         _zip(runs, span, user)
 
