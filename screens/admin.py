@@ -96,7 +96,7 @@ def _title_with_button(title, sub, button, view):
     a, b = st.columns([5, 1], vertical_alignment='bottom')
     with a:
         ui.header('Administration', title, sub)
-    if button and b.button(button, type='primary', width='stretch', key='adm_add'):
+    if button and b.button(button, type='primary', width='stretch', key='adm_add', icon=':material/add:'):
         _show(view); st.rerun()
 
 
@@ -106,17 +106,7 @@ def _message():
 
 
 def _clickable_table(rows, key):
-    """A list where a click anywhere on a row (or its green Open column) returns that row's index."""
-    df = pd.DataFrame([{'Open': 'Open \u203a', **r} for r in rows])
-    pick = st.dataframe(df.style.map(lambda v: 'color:#006668; font-weight:600', subset=['Open']), hide_index=True, width='stretch',
-                        on_select='rerun', selection_mode='single-cell', height=min(38 * (len(df) + 1) + 4, 560),
-                        column_config={'Open': st.column_config.TextColumn('', width='small', pinned=True)},
-                        key=f"{key}_{st.session_state.get('adm_table_n', 0)}")
-    cells = pick.selection.cells if pick and pick.selection else []
-    if cells:
-        st.session_state.adm_table_n = st.session_state.get('adm_table_n', 0) + 1   # forget the click
-        return cells[0][0]
-    return None
+    return ui.clickable_table(rows, key)
 
 
 # ---------- Members ----------
@@ -146,6 +136,7 @@ def members_page(user, role):
     _title_with_button('Members', 'Everyone who can sign in, their role and status. Click a member to change them.',
                        'Add member', 'add')
     _message()
+    ui.hint('Click a member to see or change them.')
     us = _members()
     i = _clickable_table([{'Name': u.get('full_name') or '', 'Email ID': u.get('email') or '(none yet: signs in as ' + u['username'] + ')',
                            'Role': u['role'], 'Status': _status_of(u), 'Last sign-in': u.get('last_login') or 'Never'} for u in us],
@@ -253,6 +244,7 @@ def roles_page(user):
         return _role(user, st.session_state.adm_role)
     _title_with_button('Roles & permissions', 'What each role can see and do. Click a role to see or change it.', 'Add role', 'add')
     _message()
+    ui.hint('Click a role to see what it can do, or to change it.')
     all_roles = access.roles()
     i = _clickable_table([{'Role': r['name'], 'Members': r['members'],
                            'Permissions': 'All (fixed)' if r['fixed'] else f"{len(r['perms'])} of {len(access.ALL)}",

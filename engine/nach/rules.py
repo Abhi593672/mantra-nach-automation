@@ -135,7 +135,7 @@ STATUS_TEXT = {
     RunStatus.APPROVED: 'Approved',
     RunStatus.DONE: 'Approved',
     RunStatus.UPLOADED: 'Uploaded to AllCloud',
-    RunStatus.DISCARDED: 'Discarded',
+    RunStatus.DISCARDED: 'Deleted',
     RunStatus.REJECTED: 'Rejected',
     RunStatus.CHECKED: 'Checked, nothing for AllCloud',
 }

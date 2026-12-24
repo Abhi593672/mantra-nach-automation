@@ -76,7 +76,7 @@ def test_discarding_a_sent_back_run_tells_that_checker(run, outbox):  # noqa: F8
     nach.generate(run, {}, 'ops')
     nach.send_back(run, 'chk', 'Wrong file')
     nach.discard(run, 'ops', False, 'Will upload a new file')
-    assert [t for t, s in outbox if s.startswith('Discarded')][-1] == ('chk@example.com',)
+    assert [t for t, s in outbox if s.startswith('Deleted')][-1] == ('chk@example.com',)
 
 
 def test_each_notice_can_be_switched_off(run, outbox):  # noqa: F811

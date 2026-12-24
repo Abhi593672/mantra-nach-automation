@@ -87,7 +87,7 @@ def sent_back(run: dict, owner: str, checker: str, comment: str) -> None:
     _send(mail.emails_of(usernames=(owner,)), f'Changes needed: {label}', 'Your NACH run was sent back for changes', [
         f'<b>{escape(_who(checker))}</b> sent <b>{escape(label)}</b> ({run["id"]}) back with this comment:',
         f'<i>{escape(comment)}</i>',
-        'Open <b>New run</b>, make the changes and send it for approval again (or discard it if it should not go ahead).',
+        'Open <b>Upload ICICI file</b>, make the changes and send it for approval again (or delete it if it should not go ahead).',
     ], checker, run, 'nach.sent_back')
 
 
@@ -118,8 +118,8 @@ def discarded(run: dict, by: str, reason: str) -> None:
     if not checker or checker == by:
         return
     label = _label(run)
-    _send(mail.emails_of(usernames=(checker,)), f'Discarded: {label}', 'A run you sent back was discarded', [
-        f'<b>{escape(_who(by))}</b> discarded <b>{escape(label)}</b> ({run["id"]}), which you had sent back.',
+    _send(mail.emails_of(usernames=(checker,)), f'Deleted: {label}', 'A run you sent back was deleted', [
+        f'<b>{escape(_who(by))}</b> deleted <b>{escape(label)}</b> ({run["id"]}), which you had sent back.',
         f'Reason: <i>{escape(reason)}</i>' if reason else 'It will not come back for approval.',
     ], by, run, 'nach.discarded')
 
