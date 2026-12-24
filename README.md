@@ -1,5 +1,8 @@
 # Mantra Capital – Collection Portal
 
+> **Installing on a server?** Start with **SETUP.md** (packages, `.env`, database script, first sign-in).
+> In the portal a NACH "run" is now shown as a **result**; the code and this README still say *run* in places.
+
 > Before changing the code, read **CONVENTIONS.md** (layers, validation, security, how to add a screen, permission or notice, and the review checklist).
 
 ## First start (live version)

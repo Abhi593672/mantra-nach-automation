@@ -1,7 +1,12 @@
-streamlit>=1.68,<2
-pandas>=2.0
-openpyxl>=3.1
-pytesseract>=0.3.10
-Pillow>=10.0
-psycopg[binary]>=3.1
-pyxlsb>=1.0.10
+# Mantra Capital - Collection Portal: Python packages, at the exact versions the portal was tested with.
+# Python 3.12 (3.11 to 3.13 work). Install:  pip install -r requirements.txt
+streamlit==1.68.0
+pandas==3.0.5
+numpy==2.5.3
+openpyxl==3.1.5
+pyxlsb==1.0.10
+psycopg[binary]==3.3.9
+python-dotenv==1.2.3
+# UPI side only: reads payment screenshots. Also needs the Tesseract program on the server (see packages.txt / SETUP.md).
+pytesseract==0.3.13
+Pillow==12.3.0

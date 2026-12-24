@@ -14,12 +14,18 @@ from datetime import date, datetime, timedelta
 import pandas as pd
 import streamlit as st
 
-# Settings come from the hosting's secrets (Streamlit Cloud "Secrets") or environment variables, never from the code:
+# Settings come from a .env file next to this one (servers: copy .env.example to .env), the hosting's secrets
+# (Streamlit Cloud "Secrets") or environment variables, never from the code. A value already set in the environment wins:
 #   DATABASE_URL          postgresql://...   (none: a local SQLite file)
 #   FIRST_ADMIN_EMAIL     the first Admin's email ID      } used once, on an empty database;
 #   FIRST_ADMIN_PASSWORD  their starting password         } it must be changed at the first sign-in
 #   BREVO_API_KEY, MAIL_FROM (optional MAIL_FROM_NAME)    email notices through Brevo (none: no emails)
-for _key in ('DATABASE_URL', 'FIRST_ADMIN_EMAIL', 'FIRST_ADMIN_PASSWORD', 'BREVO_API_KEY', 'MAIL_FROM', 'MAIL_FROM_NAME'):
+try:
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env'), override=False)
+except ImportError:
+    pass  # python-dotenv not installed: secrets / environment variables only
+for _key in ('DATABASE_URL', 'FIRST_ADMIN_EMAIL', 'FIRST_ADMIN_PASSWORD', 'BREVO_API_KEY', 'MAIL_FROM', 'MAIL_FROM_NAME', 'NACH_VOUCHER_BANK'):
     try:
         if _key in st.secrets and not os.environ.get(_key):
             os.environ[_key] = str(st.secrets[_key])
