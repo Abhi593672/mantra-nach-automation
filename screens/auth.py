@@ -57,6 +57,7 @@ def invite_page(token):
 
 
 def login_screen():
+    ui.show_toasts()          # e.g. "You're signed out."
     with login_panel():
         if st.session_state.get('must_change'):
             st.subheader('Set your own password')
@@ -105,9 +106,17 @@ def login_screen():
             st.info('First start: sign in with the Admin email ID and the starting password your IT team set, then add the real users.')
 
 
+def _back_to_sign_in():
+    for k in ('forgot', 'forgot_email'):
+        st.session_state.pop(k, None)
+
+
 def forgot_password():
     """Two steps: email ID -> a 6-digit code by email; code + new password. Same words whether or not the email ID exists."""
-    st.subheader('Forgot password')
+    a, b = st.columns([1, 16], vertical_alignment='center', gap='small')
+    if a.button('Back to sign in', key='fp_back', icon=':material/arrow_back:', type='tertiary', help='Back to sign in'):
+        _back_to_sign_in(); st.rerun()
+    b.subheader('Forgot password')
     if not mail.enabled():
         st.info('Email is not set up yet, so codes cannot be sent. Ask Admin to reset your password.')
     elif st.session_state.forgot == 'email':
@@ -139,10 +148,6 @@ def forgot_password():
                     st.rerun()
         if st.button('Send a new code', type='tertiary'):
             st.session_state.forgot = 'email'; st.rerun()
-    if st.button('Back to sign in', type='tertiary'):
-        for k in ('forgot', 'forgot_email'):
-            st.session_state.pop(k, None)
-        st.rerun()
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -237,6 +242,18 @@ def resume_from_cookie():
     if info:
         st.session_state.update(user=info['username'], role=info['role'], name=info['name'], page=OLD_PAGES.get(info['page'], info['page']),
                                 last_seen=time.time(), login_key=key, key_page=info['page'], key_touch=time.time())
+
+
+@st.dialog('Sign out?', width='small')
+def confirm_sign_out():
+    st.write('You will need your email ID and password to sign in again.')
+    a, b = st.columns(2)
+    if a.button('Cancel', width='stretch'):
+        st.rerun()
+    if b.button('Sign out', type='primary', width='stretch'):
+        sign_out('Signed out')
+        ui.toast_next("You're signed out.")
+        st.rerun()
 
 
 def sign_out(reason):
