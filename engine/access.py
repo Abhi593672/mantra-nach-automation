@@ -71,7 +71,9 @@ PAGES = {
     'Daily Session': 'upi.session.view', 'Results': 'upi.results.view', 'Reports': 'upi.results.view',
     'Session History': 'upi.results.view', 'WhatsApp Download': 'upi.whatsapp', 'Downloaded Payments': 'upi.whatsapp',
     'Start Matching': 'upi.match',
-    'Admin': ('admin.members', 'admin.roles', 'admin.settings', 'admin.log'),   # any one of these
+    'Admin · Members': 'admin.members', 'Admin · Roles': 'admin.roles', 'Admin · Settings': 'admin.settings',
+    'Admin · Log': 'admin.log', 'Admin · Failed UPI': 'admin.log',
+    'Admin': ('admin.members', 'admin.roles', 'admin.settings', 'admin.log'),   # the older single Admin page: any one of these
 }
 
 # the roles the portal starts with: exactly the access they had before roles became editable

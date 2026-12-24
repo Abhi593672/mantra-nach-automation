@@ -169,3 +169,13 @@ def test_old_code_says_it_was_replaced_and_wrong_tries_are_counted():
         assert not ok and 'replaced by a newer one' in msg
     assert db.one('SELECT tries FROM reset_codes WHERE used=0')['tries'] == (1 if old != new else 0)
     assert db.RESET_MINUTES == 5
+
+
+def test_every_wrong_password_shows_the_attempts_left_and_unknown_email_ids_look_the_same():
+    db.init()
+    db.add_user('rita@example.com', 'Right-Pass@123', 'Checker', email='rita@example.com')
+    real = [db.login('rita@example.com', 'wrong')[1]['error'] for _ in range(5)]
+    fake = [db.login('nobody.here@example.com', 'wrong')[1]['error'] for _ in range(5)]
+    assert real == fake
+    assert real[0] == 'Wrong email ID or password. 4 attempts left.' and real[3].endswith('1 attempt left.')
+    assert 'locked' in real[4] and 'Contact your Admin' in real[4]

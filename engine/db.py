@@ -282,13 +282,33 @@ def set_email(username, email):
     execute('UPDATE users SET email=? WHERE username=?', ((email or '').strip().lower() or None, username))
 
 
+LOCKED_TEXT = f'This account is locked after {MAX_FAILS} wrong attempts. Contact your Admin to unlock it.'
+_unknown_fails: dict = {}   # wrong tries for email IDs with no account, so their messages look exactly the same
+
+
+def _fail_text(fails):
+    if fails >= MAX_FAILS:
+        return LOCKED_TEXT
+    left = MAX_FAILS - fails
+    return f"Wrong email ID or password. {left} attempt{'s' if left != 1 else ''} left."
+
+
+def _unknown_fail(login_id):
+    """Same countdown for an email ID that has no account: the message must not tell anyone which email IDs exist."""
+    if len(_unknown_fails) > 5000:
+        _unknown_fails.clear()
+    key = (login_id or '').strip().lower()
+    _unknown_fails[key] = min(_unknown_fails.get(key, 0) + 1, MAX_FAILS)
+    return _fail_text(_unknown_fails[key])
+
+
 def login(login_id, pw):
     """Sign in with the email ID (or an older account's username).
     Returns (ok, info). info = {username, role, must_change, name} on success, {error} otherwise.
     Locks after MAX_FAILS wrong passwords."""
     r = find_user(login_id)
     if not r:
-        return False, dict(error='Wrong email ID or password.')
+        return False, dict(error=_unknown_fail(login_id))
     username = r['username']
     if not r['active']:
         return False, dict(error='This account is disabled. Contact Admin.')
@@ -298,15 +318,12 @@ def login(login_id, pw):
                                  '(check Spam), or ask Admin to send a new invite.')
     fails = r.get('failed') or 0
     if fails >= MAX_FAILS:
-        return False, dict(error=f'This account is locked after {MAX_FAILS} wrong attempts. Ask Admin to reset the password.')
+        return False, dict(error=LOCKED_TEXT)
     if _hash(pw, r['salt']) != r['pw_hash']:
         fails += 1
         execute('UPDATE users SET failed=? WHERE username=?', (fails, username))
         notice('login_failed', username, fails, MAX_FAILS)
-        if fails >= MAX_FAILS:
-            return False, dict(error='This account is now locked. Ask Admin to reset the password.')
-        left = MAX_FAILS - fails
-        return False, dict(error='Wrong email ID or password.' + (f' {left} attempts left.' if left <= 2 else ''))
+        return False, dict(error=_fail_text(fails))
     execute('UPDATE users SET failed=0, last_login=? WHERE username=?', (now(), username))
     return True, dict(username=username, role=r['role'], must_change=bool(r.get('must_change')), name=r.get('full_name') or username)
 
