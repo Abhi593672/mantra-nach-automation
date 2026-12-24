@@ -30,7 +30,7 @@ import ui  # noqa: E402
 from engine import access, db, nach, service, whatsapp  # noqa: E402
 from engine.nach import notify as nach_notify  # noqa: E402
 from screens import admin, auth  # noqa: E402
-from screens.navigation import GROUPS, LABEL, OLD_PAGES, can_view, go, upi_on  # noqa: E402
+from screens.navigation import ADMIN_PAGES, GROUPS, LABEL, OLD_PAGES, can_view, go, upi_on  # noqa: E402
 
 st.set_page_config(page_title='Mantra Capital – Collection Portal', page_icon='💠', layout='wide')
 ui.setup()
@@ -417,5 +417,9 @@ elif page == 'Session History':
         if sid:
             st.dataframe(pd.DataFrame(db.rows('SELECT at, username, action, detail FROM audit WHERE session_id=? ORDER BY at', (sid,))), hide_index=True, width='stretch')
 
-elif page == 'Admin':
-    admin.render(user, role)
+elif page == 'Admin':            # the older single Admin page (saved sign-ins): its first page this role can open
+    first = next((p for p in ADMIN_PAGES if can_view(role, p)), None)
+    if first:
+        go(first); st.rerun()
+elif page in ADMIN_PAGES:
+    admin.render(page, user, role)

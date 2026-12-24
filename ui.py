@@ -28,6 +28,10 @@ header[data-testid="stHeader"] {background:transparent; height:3rem;}
    Things that belong together sit closer than things that do not (Gestalt proximity); every box has equal padding
    on all four sides (common region). The page itself has 40px on all four sides. */
 .block-container {padding:40px !important; max-width:none;}
+/* Streamlit's invisible top bar must not swallow clicks on links near the top of the page (e.g. "← Back to members") */
+[data-testid="stHeader"] {pointer-events:none; background:transparent;}
+[data-testid="stHeader"] [data-testid="stToolbar"] {pointer-events:none;}
+[data-testid="stHeader"] button, [data-testid="stHeader"] a {pointer-events:auto;}
 [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] {gap:24px;}
 [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > [data-testid="stHorizontalBlock"],
 [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {column-gap:24px;}
