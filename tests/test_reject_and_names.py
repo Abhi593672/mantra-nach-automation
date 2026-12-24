@@ -31,7 +31,7 @@ def test_checker_rejects_with_a_reason_and_the_file_can_be_run_again(pending):
     r = nach.get_run(rid)
     assert (r['status'], r['comment'], r['checker']) == ('REJECTED', 'Wrong collection date', 'chk')
     assert nach.STATUS_TEXT['REJECTED'] == 'Rejected'
-    with pytest.raises(NachError, match='Only a run waiting'):
+    with pytest.raises(NachError, match='Only a result waiting'):
         nach.approve(rid, 'chk')
     again = nach.analyse(path, 'NACH-SBL COLLECTION.xlsx', 'ops')  # nothing reached AllCloud: same file is allowed
     assert again != rid and nach.summary(nach.get_run(again)['rows'])['Rows ready for AllCloud'] == 2

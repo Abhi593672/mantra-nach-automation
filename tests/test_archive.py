@@ -32,7 +32,7 @@ def test_filters(tmp_path):
     assert [r['id'] for r in archive.find_runs(statuses=['APPROVED', 'DONE'])] == [sbl]
     assert [r['id'] for r in archive.find_runs(q='sgl collection')] == [sgl]
     t = archive.totals(archive.find_runs())
-    assert t['Runs'] == 2 and t['Rows in File 1'] == 3 and t['Amount in File 1 (₹)'] == 2200
+    assert t['Results'] == 2 and t['Rows in File 1'] == 3 and t['Amount in File 1 (₹)'] == 2200
     assert t['Waiting for approval'] == 1 and t['Approved, not marked in AllCloud'] == 1
     coll = date(2026, 11, 10)                          # the debit date inside both test files
     assert len(archive.find_runs(coll, coll, by='collection')) == 2

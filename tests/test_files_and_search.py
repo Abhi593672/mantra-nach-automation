@@ -37,7 +37,7 @@ def test_same_file_twice_while_the_first_is_still_open_is_stopped(tmp_path):
     nach.master_add(master_file(tmp_path, MASTER), 'm.xlsx', 'ops')
     path = _sbl(tmp_path)
     rid = nach.analyse(path, 'NACH-SBL COLLECTION.xlsx', 'ops')
-    with pytest.raises(nach.AlreadyDone, match=f'This same file is already run {rid}') as e:
+    with pytest.raises(nach.AlreadyDone, match=f'This same file is already result {rid}') as e:
         nach.analyse(path, 'renamed copy.xlsx', 'sanskar', product='SBL')
     assert e.value.run_id == rid
 
@@ -73,7 +73,7 @@ def test_search_by_lan_transaction_reference_name_and_date(tmp_path):
     for q in ('MCL1001', 'TXN0001', 'umrn01', 'asha'):
         hits = nach.find(q)
         assert [h['Transaction ID'] for h in hits] == ['TXN0001'], q
-        assert hits[0]['Run'] == rid and hits[0]['Result'] == 'In File 1, approved (not yet marked uploaded)'
+        assert hits[0]['Result ID'] == rid and hits[0]['Result'] == 'In File 1, approved (not yet marked uploaded)'
     assert nach.find('NOPE')[0]['Result'] == 'LAN Not Found'
     assert len(nach.find('10-11-2026')) == 3
     assert nach.find('zz') == []                                     # at least 3 characters

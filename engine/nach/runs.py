@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import time
 from collections import defaultdict
@@ -58,10 +59,10 @@ def _nothing_new(rows: list) -> tuple | None:
     already = [r for r in rows if r['ok_for_file1'] and 'Already in File 1' in r['dup_reason']]
     if not already:
         return None
-    runs = sorted({x.strip() for r in already for x in r['dup_reason'].split('Already in File 1 of run')[-1].split(',')})
+    runs = sorted({x.strip() for r in already for x in re.split(r'Already in File 1 of (?:run|result)', r['dup_reason'])[-1].split(',')})
     waiting = len([r for r in rows if r['success'] and not r['ok_for_file1']])
-    msg = (f'This file was already done: its {len(already)} collected rows are in run {", ".join(runs)}. '
-           'Nothing new to send to AllCloud, so no new run was made.')
+    msg = (f'This file was already done: its {len(already)} collected rows are in result {", ".join(runs)}. '
+           'Nothing new to send to AllCloud, so no new result was made.')
     if waiting:
         msg += f' {waiting} collected row(s) still have no LAN: add them on LAN master, then upload the file again.'
     return msg, runs[-1]
@@ -89,8 +90,8 @@ def analyse(path: str, original_name: str, user: str, product: str = '', step=No
     fp = fingerprint(path)
     same = _open_run_with_same_file(fp)
     if same:
-        raise AlreadyDone(f"This same file is already run {same['id']} ({STATUS_TEXT.get(same['status'])}, uploaded by "
-                          f"{same['by_user']} on {same['at'][8:10]}-{same['at'][5:7]}-{same['at'][:4]}). No new run was made.", same['id'])
+        raise AlreadyDone(f"This same file is already result {same['id']} ({STATUS_TEXT.get(same['status'])}, uploaded by "
+                          f"{same['by_user']} on {same['at'][8:10]}-{same['at'][5:7]}-{same['at'][:4]}). No new result was made.", same['id'])
     say('Reading the file…')
     headers, rows, raws = read_table(path)
     raws = raws or [None] * len(rows)
@@ -113,7 +114,7 @@ def analyse(path: str, original_name: str, user: str, product: str = '', step=No
     if why:
         raise AlreadyDone(*why)
     first, last = collection_span(out)
-    say('Saving the run…')
+    say('Saving the result…')
     rid = next_id('NR', 'nach_runs')
     dst = os.path.join(folder('runs', rid), os.path.basename(original_name))
     shutil.copy(path, dst)
@@ -148,7 +149,7 @@ def generate(rid: str, decisions: dict, user: str, review_only: bool = False):
     review_only: File 1 is empty and the maker sends the run anyway, so a Checker confirms nothing was missed."""
     run = get_run(rid)
     if run['status'] != RunStatus.REVIEW:
-        raise NachError('This run was already sent for approval. Upload the ICICI file again to create a new run.')
+        raise NachError('This result was already sent for approval. Upload the ICICI file again to create a new result.')
     rows = run['rows']
     for r in rows:
         if r['dup_group'] and r['ok_for_file1']:
@@ -166,7 +167,7 @@ def generate(rid: str, decisions: dict, user: str, review_only: bool = False):
         'UPDATE nach_runs SET status=?, rows=?, summary=?, decisions=?, files=?, done_at=?, maker=?, owner=?, comment=NULL WHERE id=?',
         (RunStatus.PENDING, json.dumps(rows), json.dumps(sm), json.dumps(dec), json.dumps(files), db.now(), user, user, rid),
     )
-    db.audit(user, rid, ('NACH run sent for review (no File 1)' if not sm['Rows ready for AllCloud'] else 'NACH run sent for approval')
+    db.audit(user, rid, ('NACH result sent for review (no File 1)' if not sm['Rows ready for AllCloud'] else 'NACH result sent for approval')
              if approval_on() else 'NACH files created', sm)
     _changed()
     if not approval_on():
@@ -180,16 +181,16 @@ def approve(rid: str, user: str) -> None:
     """Checker step. The maker cannot approve. Records File 1 transactions so later runs flag them as duplicates."""
     run = get_run(rid)
     if run['status'] != RunStatus.PENDING:
-        raise NachError('Only a run waiting for approval can be approved.')
+        raise NachError('Only a result waiting for approval can be approved.')
     if user == (run.get('maker') or run['by_user']) and user != APPROVAL_OFF_USER:
-        raise NachError('You sent this run, so you cannot approve it. Another Checker or Admin must approve.')
+        raise NachError('You sent this result, so you cannot approve it. Another Checker or Admin must approve.')
     f1 = [r for r in run['rows'] if in_file1(r)]
     clash = {c['txn_id']: c['run_id'] for c in db.rows('SELECT txn_id, run_id FROM nach_uploaded WHERE run_id<>?', (rid,))}
     again = [r['txn'] for r in f1 if r['txn'] in clash]
     if again:
         raise NachError(
-            f'{len(again)} transaction(s) were approved in another run meanwhile '
-            f'(e.g. {again[0]} in {clash[again[0]]}). Send this run back.'
+            f'{len(again)} transaction(s) were approved in another result meanwhile '
+            f'(e.g. {again[0]} in {clash[again[0]]}). Send this result back.'
         )
     db.executemany(
         'INSERT INTO nach_uploaded VALUES(?,?,?,?,?,?)',
@@ -198,14 +199,14 @@ def approve(rid: str, user: str) -> None:
     if not f1:    # a review-only run: checked, nothing goes to AllCloud, so it is closed here
         db.execute('UPDATE nach_runs SET status=?, checker=?, approved_at=?, closed_by=?, closed_at=? WHERE id=?',
                    (RunStatus.CHECKED, user, db.now(), user, db.now(), rid))
-        db.audit(user, rid, 'NACH run checked, nothing for AllCloud', 'File 1 empty')
+        db.audit(user, rid, 'NACH result checked, nothing for AllCloud', 'File 1 empty')
         _changed()
         if user != APPROVAL_OFF_USER:
             notify.safely(notify.checked_empty, run, owner(run), user)
             notify.safely(notify.decided, run, user, 'checked (nothing for AllCloud)')
         return
     db.execute('UPDATE nach_runs SET status=?, checker=?, approved_at=? WHERE id=?', (RunStatus.APPROVED, user, db.now(), rid))
-    db.audit(user, rid, 'NACH run approved', f'{len(f1)} rows for AllCloud')
+    db.audit(user, rid, 'NACH result approved', f'{len(f1)} rows for AllCloud')
     _changed()
     if user != APPROVAL_OFF_USER:
         notify.safely(notify.approved, run, owner(run), user)
@@ -215,7 +216,7 @@ def approve(rid: str, user: str) -> None:
 def send_back(rid: str, user: str, comment: str) -> None:
     run = get_run(rid)
     if run['status'] != RunStatus.PENDING:
-        raise NachError('Only a run waiting for approval can be sent back.')
+        raise NachError('Only a result waiting for approval can be sent back.')
     if not (comment or '').strip():
         raise NachError('Write a comment so Operations knows what to fix.')
     rows = run['rows']
@@ -225,7 +226,7 @@ def send_back(rid: str, user: str, comment: str) -> None:
         'UPDATE nach_runs SET status=?, rows=?, comment=?, files=NULL WHERE id=?',
         (RunStatus.REVIEW, json.dumps(rows), comment.strip(), rid),
     )
-    db.audit(user, rid, 'NACH run sent back', comment.strip())
+    db.audit(user, rid, 'NACH result sent back', comment.strip())
     _changed()
     notify.safely(notify.sent_back, run, owner(run), user, comment.strip())
     notify.safely(notify.decided, run, user, 'sent back for changes')
@@ -243,14 +244,14 @@ def reject(rid: str, user: str, reason: str) -> None:
     may be uploaded again as a new run. Send back is for fixes, reject is for runs that must not go ahead."""
     run = get_run(rid)
     if run['status'] != RunStatus.PENDING:
-        raise NachError('Only a run waiting for approval can be rejected.')
+        raise NachError('Only a result waiting for approval can be rejected.')
     if user == (run.get('maker') or run['by_user']):
-        raise NachError('You sent this run, so you cannot reject it. Discard it from New run instead.')
+        raise NachError('You sent this result, so you cannot reject it. Delete it from Upload ICICI file instead.')
     if not (reason or '').strip():
         raise NachError('Write the reason for rejecting, so Operations knows what was wrong.')
     db.execute('UPDATE nach_runs SET status=?, comment=?, checker=?, closed_by=?, closed_at=? WHERE id=?',
                (RunStatus.REJECTED, reason.strip(), user, user, db.now(), rid))
-    db.audit(user, rid, 'NACH run rejected', reason.strip())
+    db.audit(user, rid, 'NACH result rejected', reason.strip())
     _changed()
     notify.safely(notify.rejected, run, owner(run), user, reason.strip())
     notify.safely(notify.decided, run, user, 'rejected')
@@ -286,10 +287,10 @@ def owner(run: dict) -> str:
 def mark_uploaded(rid: str, user: str) -> None:
     run = get_run(rid)
     if run['status'] not in (RunStatus.APPROVED, RunStatus.DONE):
-        raise NachError('Only an approved run can be marked as uploaded.')
+        raise NachError('Only an approved result can be marked as uploaded.')
     who = owner(run)
     if user != who:
-        raise NachError(f'Only {who}, who made this run, can mark it as uploaded. If they are away, Admin can hand the run over.')
+        raise NachError(f'Only {who}, who made this result, can mark it as uploaded. If they are away, Admin can hand the result over.')
     if not run.get('f1_dl'):
         raise NachError('Download File 1 first.')
     db.execute(
@@ -304,19 +305,19 @@ def hand_over(rid: str, to_user: str, admin: str, reason: str) -> None:
     """Needs the hand-over permission (checked by the screen): give an unfinished run to another maker, e.g. on leave."""
     run = get_run(rid)
     if not run or run['status'] not in (RunStatus.REVIEW, RunStatus.PENDING, RunStatus.APPROVED, RunStatus.DONE):
-        raise NachError('Only an unfinished run can be handed over.')
+        raise NachError('Only an unfinished result can be handed over.')
     if not (reason or '').strip():
         raise NachError('Write the reason (e.g. on leave).')
     u = db.one('SELECT username, role, active FROM users WHERE username=?', (to_user,))
     if not u or not u['active'] or not access.can(u['role'], 'nach.run.create'):
-        raise NachError('Hand the run to an active member whose role can make NACH runs.')
+        raise NachError('Hand the result to an active member whose role can make NACH results.')
     frm = owner(run)
     if to_user == frm:
-        raise NachError(f'{to_user} already owns this run.')
+        raise NachError(f'{to_user} already owns this result.')
     if to_user == run.get('checker'):
-        raise NachError('The person who approved the run cannot also finish it.')
+        raise NachError('The person who approved the result cannot also finish it.')
     db.execute('UPDATE nach_runs SET owner=? WHERE id=?', (to_user, rid))
-    db.audit(admin, rid, 'NACH run handed over', f'from {frm} to {to_user}: {reason.strip()}')
+    db.audit(admin, rid, 'NACH result handed over', f'from {frm} to {to_user}: {reason.strip()}')
     _changed()
     notify.safely(notify.handed_over, run, to_user, admin, reason.strip())
 
@@ -359,7 +360,7 @@ def history() -> list:
         sm = json.loads(r['summary']) if r['summary'] else {}
         out.append(
             {
-                'Run': r['id'],
+                'Result ID': r['id'],
                 'Product': r.get('product') or '',
                 'Uploaded': r['at'],
                 'Maker': r.get('maker') or r['by_user'],

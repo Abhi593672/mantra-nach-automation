@@ -190,7 +190,7 @@ def test_only_the_maker_marks_the_run_as_uploaded(run):
     nach.approve(run, 'chk')
     nach.file1_downloaded(run, 'ops2')            # anyone may download File 1 ...
     for other in ('ops2', 'chk', 'admin'):        # ... but nobody else may mark it, not even Admin
-        with pytest.raises(NachError, match='Only ops, who made this run'):
+        with pytest.raises(NachError, match='Only ops, who made this result'):
             nach.mark_uploaded(run, other)
     nach.mark_uploaded(run, 'ops')
     r = nach.get_run(run)
@@ -205,7 +205,7 @@ def test_admin_hands_a_run_over_and_only_the_new_owner_can_finish(run):
     nach.approve(run, 'chk')
     with pytest.raises(NachError, match='reason'):
         nach.hand_over(run, 'ops2', 'admin', '')
-    with pytest.raises(NachError, match='can make NACH runs'):
+    with pytest.raises(NachError, match='can make NACH results'):
         nach.hand_over(run, 'chk', 'admin', 'on leave')
     nach.hand_over(run, 'ops2', 'admin', 'on leave')
     nach.file1_downloaded(run, 'ops2')
@@ -213,9 +213,9 @@ def test_admin_hands_a_run_over_and_only_the_new_owner_can_finish(run):
         nach.mark_uploaded(run, 'ops')
     nach.mark_uploaded(run, 'ops2')
     log = [x['action'] for x in nach.timeline(run)]
-    assert log == ['NACH file uploaded and checked', 'NACH run sent for approval', 'NACH run approved',
-                   'NACH run handed over', 'File 1 downloaded', 'Marked as uploaded to AllCloud']
-    h = db.one("SELECT detail FROM audit WHERE action='NACH run handed over'")
+    assert log == ['NACH file uploaded and checked', 'NACH result sent for approval', 'NACH result approved',
+                   'NACH result handed over', 'File 1 downloaded', 'Marked as uploaded to AllCloud']
+    h = db.one("SELECT detail FROM audit WHERE action='NACH result handed over'")
     assert h['detail'] == 'from ops to ops2: on leave'
 
 

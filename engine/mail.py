@@ -26,16 +26,16 @@ API_URL = 'https://api.brevo.com/v3/smtp/email'
 # Every kind of notice, for Admin's on/off switches (Settings). Invites and password codes are not listed: they are
 # always sent, because without them nobody could join or get back in.
 NOTICES = [
-    ('NACH runs', [
-        ('nach.waiting', 'Run sent for approval → everyone who can approve'),
-        ('nach.reminder', 'Daily reminder: runs waiting over 24 hours → everyone who can approve'),
-        ('nach.decided', 'Another Checker already decided a run → the other Checkers'),
-        ('nach.approved', 'Run approved → its maker'),
-        ('nach.sent_back', 'Run sent back with comments → its maker'),
-        ('nach.rejected', 'Run rejected with the reason → its maker'),
-        ('nach.done', 'Run marked uploaded to AllCloud → the Checker who approved it and Admins'),
-        ('nach.discarded', 'A sent-back run was discarded → the Checker who sent it back'),
-        ('nach.handed_over', 'Run handed over → the new owner'),
+    ('NACH results', [
+        ('nach.waiting', 'Result sent for approval → everyone who can approve'),
+        ('nach.reminder', 'Daily reminder: results waiting over 24 hours → everyone who can approve'),
+        ('nach.decided', 'Another Checker already decided a result → the other Checkers'),
+        ('nach.approved', 'Result approved → its maker'),
+        ('nach.sent_back', 'Result sent back with comments → its maker'),
+        ('nach.rejected', 'Result rejected with the reason → its maker'),
+        ('nach.done', 'Result marked uploaded to AllCloud → the Checker who approved it and Admins'),
+        ('nach.discarded', 'A sent-back result was deleted → the Checker who sent it back'),
+        ('nach.handed_over', 'Result handed over → the new owner'),
     ]),
     ('Accounts', [
         ('acct.joined', 'Invited member joined → the Admin who invited them'),
