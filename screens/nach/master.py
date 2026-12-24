@@ -11,9 +11,12 @@ from engine import nach
 from .common import can, save_upload
 
 
-def _file_button(path, label, key):
-    with open(path, 'rb') as fh:
-        st.download_button(label, fh.read(), os.path.basename(path), key=key, width='stretch')
+def top_action():
+    """Top right of the page: download the whole master (shown once it has rows)."""
+    if nach.master_rows():
+        with open(nach.master_export(os.path.join(tempfile.mkdtemp(), 'LAN_Master.xlsx')), 'rb') as fh:
+            st.download_button('Download master', fh.read(), 'LAN_Master.xlsx', key='dlm', type='primary', width='stretch',
+                               icon=':material/download:', help='The full LAN master as an Excel file')
 
 
 def render(user, role, go):
@@ -34,6 +37,10 @@ def render(user, role, go):
             st.caption('A two-column Excel: LAN ID and Reference ID (headings "UMRN Number" or "Unique regi number" also work). Upload only the new rows each time; '
                        'for a LAN with a new Reference ID just add a new row, the latest row is used.'
                        if mode == 'sheet' else "The monthly \"EMI DUE FOR THE MONTH OF …\" Excel as it is: sheet MAIN, LAN from column B, Reference ID from column R.")
+            if mode == 'sheet':
+                with open(nach.master_template(os.path.join(tempfile.mkdtemp(), 'LAN_Master_Template.xlsx')), 'rb') as fh:
+                    st.download_button('Download the empty master sheet template', fh.read(), 'LAN_Master_Template.xlsx',
+                                       key='dlt', type='tertiary', icon=':material/download:')
             f = st.file_uploader('Master file', type=['xlsx', 'xlsm', 'xlsb', 'csv'] if mode == 'sheet' else ['xlsx', 'xlsm', 'xlsb'], key='mf_' + mode)
             if f and st.button('Add to master', type='primary'):
                 st.session_state.mfile = (save_upload(f), f.name, mode)
@@ -95,9 +102,6 @@ def render(user, role, go):
                     last[r['lan']] = r['seq']
                 st.dataframe(pd.DataFrame([{'LAN ID': r['lan'], 'Reference ID': r['umrn'], 'Used for matching?': 'Yes (latest row)' if last[r['lan']] == r['seq'] else 'No (older row)',
                                             'Batch': r['batch'], 'By': r['by_user'], 'At': r['at']} for r in hit]), hide_index=True, width='stretch')
-        if rows:
-            _file_button(nach.master_export(os.path.join(tempfile.mkdtemp(), 'LAN_Master.xlsx')), 'Download full master (.xlsx)', 'dlm')
-        _file_button(nach.master_template(os.path.join(tempfile.mkdtemp(), 'LAN_Master_Template.xlsx')), 'Empty master sheet template', 'dlt')
     with c2.container(border=True):
         st.markdown('**Rules**')
         st.markdown('- Rows are only added, **never deleted**; a repeated row is **kept**.\n- If a LAN appears again with a new Reference ID, its **latest row** is used.\n'

@@ -8,6 +8,8 @@
     master     LAN master: the LAN <-> Reference ID list
     common     small helpers shared by the screens (names, dates, money, downloads, messages)
 """
+import streamlit as st
+
 import ui
 
 from . import approvals, home, master, new_run, run_detail, runs_list
@@ -29,8 +31,19 @@ SCREENS = {
 }
 
 
+ACTIONS = {MASTER: master.top_action}   # a page-level button drawn at the top right, beside the title
+
+
 def render(page, user, role, go):
-    title, sub, draw = SCREENS[ALIAS.get(page, page)]
-    ui.header('ICICI NACH upload', title, sub)
+    pid = ALIAS.get(page, page)
+    title, sub, draw = SCREENS[pid]
+    if pid in ACTIONS:
+        left, right = st.columns([5, 1], vertical_alignment='bottom')
+        with left:
+            ui.header('ICICI NACH upload', title, sub)
+        with right:
+            ACTIONS[pid]()
+    else:
+        ui.header('ICICI NACH upload', title, sub)
     show_flash()
     draw(user, role, go)
