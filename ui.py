@@ -40,14 +40,18 @@ header[data-testid="stHeader"] {background:transparent; height:3rem;}
 section[data-testid="stSidebar"] {background:#006668;}
 section[data-testid="stSidebar"] * {color:#FFFFFF;}
 section[data-testid="stSidebar"] .navhead {font-size:12px; font-weight:600; color:#FFFFFF !important; opacity:.85; margin:24px 10px 4px;}
-section[data-testid="stSidebar"] .stButton>button {width:100%; justify-content:flex-start; text-align:left; background:transparent; border:0; color:#FFFFFF; font-size:14px; font-weight:400; padding:6px 10px; min-height:38px;}
-section[data-testid="stSidebar"] .stButton>button div, section[data-testid="stSidebar"] .stButton>button p {justify-content:flex-start; text-align:left; width:100%;}
+section[data-testid="stSidebar"] .stButton button {width:100%; justify-content:flex-start; text-align:left; background:transparent; border:0; color:#FFFFFF; font-size:14px; font-weight:400; padding:6px 10px; min-height:38px;}
+section[data-testid="stSidebar"] .stButton button div, section[data-testid="stSidebar"] .stButton button p {justify-content:flex-start; text-align:left; width:100%;}
 section[data-testid="stSidebar"] .stButton {margin-bottom:-12px;}
-section[data-testid="stSidebar"] [data-testid="stSidebarHeader"] {position:absolute; right:0; top:0; z-index:2; height:auto; padding:16px;}
+section[data-testid="stSidebar"] [data-testid="stSidebarHeader"] {display:none;}   /* our own button (.st-key-nav_toggle) folds the menu to icons */
+.st-key-nav_toggle button {justify-content:center !important; width:38px !important; min-height:38px; padding:0 !important; background:transparent !important; border:1px solid rgba(255,255,255,.35) !important;}
+.st-key-nav_toggle button p {display:none;}
+section[data-testid="stSidebar"] .stButton button [data-testid="stIconMaterial"] {font-size:20px; margin-right:4px;}
 section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {padding:40px 10px !important;}   /* + the 30px Streamlit already gives = 40px */
-section[data-testid="stSidebar"] .stButton>button:hover {background:rgba(255,255,255,.12); color:#FFFFFF;}
-section[data-testid="stSidebar"] .stButton>button[kind="primary"] {background:#FFFFFF; color:#006668; font-weight:600;}
-section[data-testid="stSidebar"] .stButton>button[kind="primary"] p {color:#006668;}
+section[data-testid="stSidebar"] .stButton button:hover {background:rgba(255,255,255,.12); color:#FFFFFF;}
+section[data-testid="stSidebar"] .stButton button[kind="primary"] {background:#FFFFFF; color:#006668; font-weight:600;}
+section[data-testid="stSidebar"] .stButton button[kind="primary"] p {color:#006668;}
+section[data-testid="stSidebar"] .stButton button[kind="primary"] [data-testid="stIconMaterial"] {color:#006668 !important;}
 section[data-testid="stSidebar"] .sidefoot {font-size:12px; line-height:1.6; color:#FFFFFF !important; margin:24px 10px 0;}
 .stButton>button[kind="primary"], .stDownloadButton>button[kind="primary"], .stFormSubmitButton>button {background:#006668; border-color:#006668; color:#FFFFFF;}
 .stButton>button[kind="primary"]:hover, .stDownloadButton>button[kind="primary"]:hover, .stFormSubmitButton>button:hover {background:#2B5B53; border-color:#2B5B53; color:#FFFFFF;}
@@ -71,7 +75,7 @@ section[data-testid="stSidebar"] .sidefoot {font-size:12px; line-height:1.6; col
 /* the hidden "stay signed in" helper takes no space, so the first page after sign-in starts at the same height */
 .st-key-mc_login_keeper {position:absolute !important; width:0; height:0; overflow:hidden;}
 .mc-cards, .mc-banner, .mc-steps, .mc-flow, .mc-tl {margin-bottom:16px !important;}
-.mc-title {font-size:26px; font-weight:600; line-height:1.25; margin:4px 0 8px; color:#006668;}
+.mc-title {font-size:26px; font-weight:600; line-height:1.25; margin:0 0 8px; color:#006668;}
 .mc-sub {color:#333333; font-size:14px; font-weight:400; line-height:1.55; margin:0; max-width:780px;}
 .mc-cards {display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:16px; margin:0;}
 .mc-card {background:#FFFFFF; border:1px solid #E5E7DF; border-radius:10px; padding:16px;}
@@ -124,8 +128,25 @@ def esc(x):
 
 
 def header(kicker, title, sub=''):
-    st.markdown(f'<div class="mc-head"><div class="mc-kicker">{esc(kicker)}</div><div class="mc-title">{esc(title)}</div>'
+    # kicker (the section name) is kept as an argument for the callers but no longer shown above the title
+    st.markdown(f'<div class="mc-head"><div class="mc-title">{esc(title)}</div>'
                 + (f'<div class="mc-sub">{esc(sub)}</div>' if sub else '') + '</div>', unsafe_allow_html=True)
+
+
+MINI_NAV_CSS = """<style>
+section[data-testid="stSidebar"], section[data-testid="stSidebar"] > div {width:88px !important; min-width:88px !important; max-width:88px !important;}
+section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {padding:40px 0 !important;}
+section[data-testid="stSidebar"] .navhead, section[data-testid="stSidebar"] .sidefoot, section[data-testid="stSidebar"] .mc-logo,
+section[data-testid="stSidebar"] [data-testid="stSelectbox"] {display:none !important;}
+section[data-testid="stSidebar"] .stButton button {justify-content:center !important; padding:6px 0 !important; width:48px !important; margin:0 auto;}
+section[data-testid="stSidebar"] .stButton, section[data-testid="stSidebar"] [data-testid="stTooltipHoverTarget"] {display:flex; justify-content:center !important;}
+section[data-testid="stSidebar"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:first-child {display:none;}
+section[data-testid="stSidebar"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {width:100% !important; flex:1 1 100% !important;}
+section[data-testid="stSidebar"] .stButton button p {display:none;}
+section[data-testid="stSidebar"] .stButton button [data-testid="stIconMaterial"] {margin:0 !important;}
+section[data-testid="stSidebar"] [data-testid="stHorizontalBlock"] {justify-content:center;}
+[data-testid="stSidebarResizer"] {display:none;}
+</style>"""
 
 
 def cards(items):

@@ -30,7 +30,7 @@ import ui  # noqa: E402
 from engine import access, db, nach, service, whatsapp  # noqa: E402
 from engine.nach import notify as nach_notify  # noqa: E402
 from screens import admin, auth  # noqa: E402
-from screens.navigation import ADMIN_PAGES, GROUPS, LABEL, OLD_PAGES, can_view, go, upi_on  # noqa: E402
+from screens.navigation import ADMIN_PAGES, GROUPS, ICONS, LABEL, OLD_PAGES, can_view, go, upi_on  # noqa: E402
 
 st.set_page_config(page_title='Mantra Capital – Collection Portal', page_icon='💠', layout='wide')
 ui.setup()
@@ -87,7 +87,15 @@ def watch_nach_runs():
 
 # ------------------------------------------------------------------ sidebar
 with st.sidebar:
-    st.markdown(f'<div class="mc-logo" style="margin:0 0 0 10px;padding:0">{ui.logo_html(30)}</div>', unsafe_allow_html=True)
+    mini = st.session_state.get('nav_mini', False)          # folded: only the icons show
+    if mini:
+        st.markdown(ui.MINI_NAV_CSS, unsafe_allow_html=True)
+    top_logo, top_btn = st.columns([4, 1], vertical_alignment='center')
+    top_logo.markdown(f'<div class="mc-logo" style="margin:0 0 0 10px;padding:0">{ui.logo_html(30)}</div>', unsafe_allow_html=True)
+    if top_btn.button('Show the full menu' if mini else 'Fold the menu to icons', key='nav_toggle',
+                      icon=':material/menu:' if mini else ':material/left_panel_close:',
+                      help='Show the full menu' if mini else 'Fold the menu to icons'):
+        st.session_state.nav_mini = not mini; st.rerun()
     pending = len(nach.runs_with_status('PENDING')) if access.can(role, 'nach.run.approve') else 0
     for title, items in GROUPS:
         vis = [(pid, lbl) for pid, lbl in items if can_view(role, pid)]
@@ -96,7 +104,8 @@ with st.sidebar:
         st.markdown(f'<div class="navhead">{title}</div>', unsafe_allow_html=True)
         for pid, lbl in vis:
             text = lbl + (f'  ({pending})' if pid == 'NACH · Approvals' and pending else '')
-            if st.button(text, key='nav_' + pid, type='primary' if page == pid else 'secondary', width='stretch'):
+            if st.button(text, key='nav_' + pid, type='primary' if page == pid else 'secondary', width='stretch',
+                         icon=f":material/{ICONS.get(pid, 'circle')}:", help=text if mini else None):
                 go(pid); st.rerun()
     if page in ('WhatsApp Download', 'Downloaded Payments', 'Start Matching', 'Results', 'Reports', 'Daily Session'):
         sessions = db.rows('SELECT id,status FROM sessions ORDER BY created_at DESC LIMIT 50')
@@ -109,7 +118,7 @@ with st.sidebar:
     helpdesk = db.get_setting('help_contact', '')
     st.markdown(f'<div class="sidefoot">Signed in as <b>{ui.esc(st.session_state.get("name") or user)}</b> · {ui.esc(role)}<br>Collection Portal v1.0'
                 + (f'<br>Help: {ui.esc(helpdesk)}' if helpdesk else '') + '</div>', unsafe_allow_html=True)
-    if st.button('Sign out', key='logout', width='stretch'):
+    if st.button('Sign out', key='logout', width='stretch', icon=':material/logout:', help='Sign out' if mini else None):
         auth.sign_out('Signed out'); st.rerun()
 
 if page == 'home' or page.startswith('NACH'):   # UPI screens are never refreshed by NACH changes
@@ -140,7 +149,6 @@ if page == 'home':
             go(target); st.rerun()
     c1, c2 = st.columns(2) if upi_on() else (st, None)
     with c1.container(border=True):
-        st.markdown('<div class="mc-kicker">Automation 1</div>', unsafe_allow_html=True)
         st.markdown('#### ICICI NACH Collection Upload')
         st.caption('Upload the ICICI file → LAN found automatically → review → a Checker approves → File 1 into AllCloud.')
         tgt = 'NACH · Home'
@@ -149,7 +157,6 @@ if page == 'home':
     if c2 is None:
         st.stop()
     with c2.container(border=True):
-        st.markdown('<div class="mc-kicker">Automation 2</div>', unsafe_allow_html=True)
         st.markdown('#### UPI Collection Reconciliation')
         st.caption("Today's session → bank + AllCloud reports → WhatsApp screenshots with OCR → exact matching → three Excel files.")
         tgt = 'Daily Session' if can_view(role, 'Daily Session') else 'Results'

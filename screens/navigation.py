@@ -16,6 +16,14 @@ GROUPS = [
 OLD_PAGES = {'NACH · Dashboard': 'NACH · Home', 'NACH · Output Files': 'NACH · Runs', 'NACH · Processing History': 'NACH · Runs',
              'NACH · ICICI File Upload': 'NACH · New Run', 'NACH · Review': 'NACH · New Run'}
 LABEL = {pid: lbl for _, items in GROUPS for pid, lbl in items}
+ICONS = {   # Material icons shown before each menu item (and alone when the menu is folded)
+    'home': 'home', 'NACH · Home': 'dashboard', 'NACH · Runs': 'list_alt', 'NACH · New Run': 'upload_file',
+    'NACH · Approvals': 'fact_check', 'NACH · Master Upload': 'database',
+    'Daily Session': 'today', 'WhatsApp Download': 'chat', 'Downloaded Payments': 'image_search', 'Start Matching': 'join_inner',
+    'Results': 'checklist', 'Reports': 'description', 'Session History': 'history',
+    'Admin · Members': 'group', 'Admin · Roles': 'admin_panel_settings', 'Admin · Settings': 'settings',
+    'Admin · Log': 'receipt_long', 'Admin · Failed UPI': 'error',
+}
 UPI_PAGES = {pid for title, items in GROUPS if title == 'UPI reconciliation' for pid, _ in items} | {'Admin · Failed UPI'}
 ADMIN_PAGES = [pid for title, items in GROUPS if title == 'Administration' for pid, _ in items]
 
