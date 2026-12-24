@@ -134,7 +134,7 @@ def empty_file1_box(run, user=None, with_download=True):
         return False
     total = b['total'][0]
     lines = [('Paid (00) but LAN not found in LAN master', b['no_lan']), ('Not paid (e.g. 04 Balance insufficient)', b['not_paid']),
-             ('Already in AllCloud (earlier run)', b['already']), ('Left out (duplicates, bad amount or date)', b['other'])]
+             ('Already in AllCloud (earlier result)', b['already']), ('Left out (duplicates, bad amount or date)', b['other'])]
     rows_html = ''.join(f'<tr><td>{ui.esc(t)}</td><td style="text-align:right">{n}</td><td style="text-align:right">{inr(a) if a else "—"}</td></tr>'
                         for t, (n, a) in lines if n)
     ui.banner(f'<b>File 1 is empty: 0 of {total} rows can go to AllCloud.</b>'

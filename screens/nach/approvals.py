@@ -26,7 +26,7 @@ from .common import (
 
 def render(user, role, go):
     if not can_decide(role):
-        st.info('Your role cannot approve, send back or reject runs.')
+        st.info('Your role cannot approve, send back or reject results.')
         return
     if not nach.approval_on():
         ui.banner('Approval is switched off by Admin: File 1 is released as soon as Operations creates the files.', 'none')
@@ -95,7 +95,7 @@ def decide(run, user, role):
     """Approve, send back (to fix and resend) or reject (closed for good). Used on Approvals and on the run's page."""
     rid = run['id']
     if user == (run.get('maker') or run['by_user']):
-        st.caption('You sent this run, so another Checker or Admin must approve or reject it.')
+        st.caption('You sent this result, so another Checker or Admin must approve or reject it.')
         return
     with st.container(border=True):
         st.markdown('**Your decision**')
@@ -110,8 +110,8 @@ def decide(run, user, role):
         if can(role, 'nach.run.reject') and c.button('Reject', width='stretch', key='ap_rej_' + rid):
             _act('Rejecting', lambda: nach.reject(rid, user, comment),
                  f"<b>{ui.esc(nach.run_label(run))}</b> rejected. Nothing from it goes to AllCloud.", 'bad')
-        st.caption('Send back: Operations fixes this run and sends it again. Reject: the run is closed for good '
-                   '(for example the wrong file); the correct file is uploaded as a new run.')
+        st.caption('Send back: Operations fixes this result and sends it again. Reject: the result is closed for good '
+                   '(for example the wrong file); the correct file is uploaded as a new result.')
 
 
 def _act(doing, fn, done_text, kind='good'):

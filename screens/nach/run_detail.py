@@ -28,13 +28,13 @@ NEXT_STEP_EMPTY = 'Next: a Checker confirms nothing goes to AllCloud (approve), 
 
 
 def render(user, role, go):
-    if st.button('← All runs', type='tertiary'):
+    if st.button('← All results', type='tertiary'):
         go(LIST_PAGE)
         st.rerun()
     rid = st.session_state.get('nach_open')
     run = nach.get_run(rid) if rid else None
     if not run:
-        st.info('Choose a run on All runs to open it here.')
+        st.info('Choose a result on All results to open it here.')
         return
     status, owner = run['status'], nach.owner(run)
     st.markdown(f"#### {ui.esc(nach.run_label(run))} &nbsp; {ui.pill(nach.STATUS_TEXT.get(status, status), STATUS_KIND.get(status, 'none'))}",
@@ -71,33 +71,33 @@ def _timeline(run, status, owner):
     empty = status == 'PENDING' and not (run.get('summary') or {}).get('Rows ready for AllCloud')
     if status in NEXT_STEP:
         steps.append((ui.esc(NEXT_STEP_EMPTY if empty else NEXT_STEP[status].format(o=who(owner))), '', True))
-    ui.timeline(steps or [('No activity recorded for this run.', '', False)])
+    ui.timeline(steps or [('No activity recorded for this result.', '', False)])
 
 
 def _files(run, user, role):
     rid, status = run['id'], run['status']
     files = archive.run_files(run)
     if not can(role, 'nach.files.download'):
-        st.caption(f'{len(files)} file(s). Your role cannot download run files.')
+        st.caption(f'{len(files)} file(s). Your role cannot download result files.')
         return
     for label, path in files:
         download(path, label, f'rd_{label}_{rid}', rid, user, primary=label.startswith('File 1'))
     if status == 'PENDING':
         if can_decide(role):
             approvals.check_copy(run, user)
-        st.caption('File 1 for AllCloud is released once the run is approved.' if (run.get('summary') or {}).get('Rows ready for AllCloud')
-                   else 'This run has no File 1: nothing goes to AllCloud.')
+        st.caption('File 1 for AllCloud is released once the result is approved.' if (run.get('summary') or {}).get('Rows ready for AllCloud')
+                   else 'This result has no File 1: nothing goes to AllCloud.')
     elif status in ('REVIEW', 'REJECTED', 'DISCARDED') and not files:
-        st.caption('No output files: this run was not sent for approval.')
+        st.caption('No output files: this result was not sent for approval.')
     if not files and status not in ('PENDING', 'REVIEW', 'REJECTED', 'DISCARDED'):
-        st.caption('No files for this run.')
+        st.caption('No files for this result.')
 
 
 def _next_step(run, user, role, owner, go):
     rid, status = run['id'], run['status']
     if status in ('APPROVED', 'DONE') and can(role, 'nach.run.mark_uploaded'):
         if user != owner:
-            st.caption(f'Only {who(owner)}, who made this run, can mark it as uploaded to AllCloud.')
+            st.caption(f'Only {who(owner)}, who made this result, can mark it as uploaded to AllCloud.')
         else:
             if not run.get('f1_dl'):
                 st.caption('Download File 1, upload it into AllCloud, then mark it here.')
@@ -120,10 +120,10 @@ def _next_step(run, user, role, owner, go):
 
 def _hand_over(run, user, owner):
     rid = run['id']
-    with st.expander(f'Hand this run to another person (now: {who(owner)})'):
+    with st.expander(f'Hand this result to another person (now: {who(owner)})'):
         others = [u for u in sorted(access.usernames_with('nach.run.create')) if u not in (owner, run.get('checker'))]
         if not others:
-            st.caption('No other active member whose role can make runs.')
+            st.caption('No other active member whose role can make results.')
             return
         to = st.selectbox('Give it to', others, format_func=who, key='ho_to_' + rid)
         why = st.text_input('Reason (e.g. on leave)', key='ho_why_' + rid)

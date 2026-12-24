@@ -5,7 +5,7 @@ from engine import access, db
 
 GROUPS = [
     ('Overview', [('home', 'Dashboard')]),
-    ('ICICI NACH upload', [('NACH · Home', 'NACH home'), ('NACH · Runs', 'All runs'), ('NACH · New Run', 'Upload ICICI file'),
+    ('ICICI NACH upload', [('NACH · Home', 'NACH home'), ('NACH · Runs', 'All results'), ('NACH · New Run', 'Upload ICICI file'),
                            ('NACH · Approvals', 'Approvals'), ('NACH · Master Upload', 'LAN master')]),
     ('UPI reconciliation', [('Daily Session', "Today's session"), ('WhatsApp Download', 'WhatsApp payments'), ('Downloaded Payments', 'Screenshots & OCR'),
                             ('Start Matching', 'Start matching'), ('Results', 'Results'), ('Reports', 'Output files'), ('Session History', 'Session history')]),

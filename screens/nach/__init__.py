@@ -21,11 +21,11 @@ RUNS, RUN = 'NACH · Runs', 'NACH · Run'
 ALIAS = {'NACH · Dashboard': HOME, 'NACH · Output Files': RUNS, 'NACH · Processing History': RUNS,
          'NACH · ICICI File Upload': NEW, 'NACH · Review': NEW}
 SCREENS = {
-    HOME: ('NACH home', 'What is waiting for you, find any transaction, and the latest runs.', home.render),
-    RUNS: ('All runs', 'Every run with its product, collection date, status and who did what. Click a row to open it.', runs_list.render),
-    RUN: ('Run details', 'Everything about one run: numbers, who did what and when, and every file.', run_detail.render),
+    HOME: ('NACH home', 'What is waiting for you, find any transaction, and the latest results.', home.render),
+    RUNS: ('All results', 'Every result with its product, collection date, status and who did what. Click a row to open it.', runs_list.render),
+    RUN: ('Result details', 'Everything about one result: numbers, who did what and when, and every file.', run_detail.render),
     NEW: ('Upload ICICI file', 'Upload the ICICI file(s), check what will go to AllCloud and what is held back, then send for approval.', new_run.render),
-    APPROVALS: ('Approvals', 'Check the full File 1, then approve, send back or reject. The person who sent a run cannot decide on it.', approvals.render),
+    APPROVALS: ('Approvals', 'Check the full File 1, then approve, send back or reject. The person who sent a result cannot decide on it.', approvals.render),
     MASTER: ('LAN master', "Turns ICICI's Reference ID (Unique_Registration_Number) into Mantra's LAN. "
                            "Upload a master sheet (LAN ID + Reference ID), or the month's EMI DUE file.", master.render),
 }

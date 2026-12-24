@@ -57,9 +57,9 @@ def _find_transaction():
         if len(q.strip()) >= 3:
             hits = nach.find(q)
             if not hits:
-                st.caption('Not found in any run.')
+                st.caption('Not found in any result.')
             else:
-                st.caption(f'{len(hits)} match(es), newest run first' + (' (first 300 shown)' if len(hits) >= 300 else ''))
+                st.caption(f'{len(hits)} match(es), newest result first' + (' (first 300 shown)' if len(hits) >= 300 else ''))
                 st.dataframe(pd.DataFrame(hits), hide_index=True, width='stretch', height=min(38 * (len(hits) + 1) + 4, 380))
         elif q.strip():
             st.caption('Type at least 3 characters.')
@@ -72,8 +72,8 @@ def _latest_runs(go):
         return
     with st.container(border=True):
         a, b = st.columns([4, 1], vertical_alignment='center')
-        a.markdown('**Latest runs**')
-        if b.button('All runs →', type='tertiary', width='stretch'):
+        a.markdown('**Latest results**')
+        if b.button('All results →', type='tertiary', width='stretch'):
             go('NACH · Runs')
             st.rerun()
         for r in runs:
@@ -89,7 +89,7 @@ def _latest_runs(go):
 def _activity_log():
     st.caption('Every NACH action, newest first: master uploads, ICICI uploads, sent for approval, approved, sent back, '
                'handed over, deleted, every file download and marked as uploaded.')
-    q = st.text_input('Search the log', key='nach_log_q', placeholder='Run, person, action or detail', label_visibility='collapsed')
+    q = st.text_input('Search the log', key='nach_log_q', placeholder='Result, person, action or detail', label_visibility='collapsed')
     logs = db.rows("SELECT at, username, session_id, action, detail FROM audit "
                    "WHERE session_id LIKE 'NR-%' OR session_id LIKE 'MB-%' OR action LIKE 'NACH%' ORDER BY at DESC LIMIT 2000")
     if q:
@@ -98,5 +98,5 @@ def _activity_log():
     if not logs:
         st.info('No NACH activity recorded yet.')
         return
-    st.dataframe(pd.DataFrame([{'Time': when(x['at']), 'Who': who(x['username']), 'Run / batch': x['session_id'],
+    st.dataframe(pd.DataFrame([{'Time': when(x['at']), 'Who': who(x['username']), 'Result / batch': x['session_id'],
                                 'Action': x['action'], 'Detail': x['detail']} for x in logs[:500]]), hide_index=True, width='stretch')

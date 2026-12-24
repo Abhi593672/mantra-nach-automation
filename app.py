@@ -134,16 +134,16 @@ if page == 'home':
     todo = []
     if access.can(role, 'nach.run.approve'):
         for rid in nach.runs_with_status('PENDING'):
-            todo.append((f'NACH run {rid} is waiting for your approval.', 'NACH · Approvals'))
+            todo.append((f'NACH result {rid} is waiting for your approval.', 'NACH · Approvals'))
     if access.can(role, 'nach.run.create'):
         for r in db.rows("SELECT id, status, maker, owner, by_user, comment FROM nach_runs WHERE status IN ('REVIEW','APPROVED','DONE') ORDER BY at DESC, id DESC"):
             if nach.owner(r) != user:
-                continue      # each person sees only their own runs here
+                continue      # each person sees only their own results here
             if r['status'] == 'REVIEW':
-                todo.append((f"NACH run {r['id']} is a draft" + (f' (sent back: "{r["comment"]}")' if r.get('comment') else '') +
+                todo.append((f"NACH result {r['id']} is a draft" + (f' (sent back: "{r["comment"]}")' if r.get('comment') else '') +
                              '. Review it and send it for approval, or delete it.', 'NACH · New Run'))
             else:
-                todo.append((f"NACH run {r['id']} is approved. Download File 1, upload it into AllCloud, then mark it as uploaded.", 'NACH · Run'))
+                todo.append((f"NACH result {r['id']} is approved. Download File 1, upload it into AllCloud, then mark it as uploaded.", 'NACH · Run'))
     for i, (text, target) in enumerate(todo[:6]):
         c1, c2 = st.columns([5, 1], vertical_alignment='center')
         c1.markdown(f'<div class="mc-banner" style="background:#FFF4DB;color:#6B4500"><b>Waiting for you:</b> {ui.esc(text)}</div>', unsafe_allow_html=True)
