@@ -33,11 +33,11 @@ def test_member_added_by_admin_signs_in_with_email_and_must_change():
 
 def test_old_username_still_works_until_email_given():
     db.init()
-    db.add_user('abhinav.ops', PW, 'Operations')
-    assert db.login('abhinav.ops', PW)[0]
-    db.set_email('abhinav.ops', 'ops@mantracapital.in')
+    db.add_user('test.ops', PW, 'Operations')
+    assert db.login('test.ops', PW)[0]
+    db.set_email('test.ops', 'ops@mantracapital.in')
     ok, info = db.login('ops@mantracapital.in', PW)
-    assert ok and info['username'] == 'abhinav.ops'
+    assert ok and info['username'] == 'test.ops'
 
 
 def test_wrong_password_and_lock():

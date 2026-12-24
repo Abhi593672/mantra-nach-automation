@@ -53,7 +53,7 @@ def _email_settings(user):
                     db.audit(user, '', 'Notice switched ' + ('off' if was else 'on'), label)
                     ui.toast_next(f"Notice switched {'off' if was else 'on'}: {label}"); st.rerun()
     with st.form('email_link'):
-        url = st.text_input('Portal link put in each email', value=mail.portal_url(), placeholder='https://mantra-nach-upi.streamlit.app/')
+        url = st.text_input('Portal link put in each email', value=mail.portal_url(), placeholder='https://collections.your-company.com/')
         if st.form_submit_button('Save link') and url.strip() != mail.portal_url():
             db.set_setting('portal_url', url.strip(), user)
             ui.toast_next('Portal link saved.'); st.rerun()
