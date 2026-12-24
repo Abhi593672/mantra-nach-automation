@@ -31,7 +31,7 @@ def _waiting_for_you(user, role, go):
             label = f"<b>{ui.esc(nach.run_label(r))}</b> ({r['id']})"
             if r['status'] == 'REVIEW':
                 items.append((label + ' is a draft' + (' sent back by the Checker' if r.get('comment') else '')
-                              + '. Check it and send it for approval, or discard it.', 'Open', 'NACH · New Run', r['id']))
+                              + '. Check it and send it for approval, or delete it.', 'Open', 'NACH · New Run', r['id']))
             else:
                 items.append((label + ' is approved. Download File 1, upload it into AllCloud, then mark it as uploaded.',
                               'Open', RUN_PAGE, r['id']))
@@ -88,7 +88,7 @@ def _latest_runs(go):
 # ------------------------------------------------------------------ activity log
 def _activity_log():
     st.caption('Every NACH action, newest first: master uploads, ICICI uploads, sent for approval, approved, sent back, '
-               'handed over, discarded, every file download and marked as uploaded.')
+               'handed over, deleted, every file download and marked as uploaded.')
     q = st.text_input('Search the log', key='nach_log_q', placeholder='Run, person, action or detail', label_visibility='collapsed')
     logs = db.rows("SELECT at, username, session_id, action, detail FROM audit "
                    "WHERE session_id LIKE 'NR-%' OR session_id LIKE 'MB-%' OR action LIKE 'NACH%' ORDER BY at DESC LIMIT 2000")
