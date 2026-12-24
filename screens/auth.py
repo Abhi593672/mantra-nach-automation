@@ -98,8 +98,6 @@ def login_screen():
                     start_session(info['username'], info)
         if st.button('Forgot password?', type='tertiary'):
             st.session_state.forgot = 'email'; st.rerun()
-        st.caption(f'{db.MAX_FAILS} wrong attempts lock the account (Forgot password unlocks it); '
-                   f'you are signed out after {IDLE_MINUTES} minutes of no activity.')
         if not db.has_users():
             st.warning('No Admin account yet. IT must set FIRST_ADMIN_EMAIL and FIRST_ADMIN_PASSWORD in the hosting secrets '
                        '(see the README), then reload this page.')
