@@ -37,6 +37,17 @@ NOTICES = [
         ('nach.discarded', 'A sent-back result was deleted → the Checker who sent it back'),
         ('nach.handed_over', 'Result handed over → the new owner'),
     ]),
+    ('UPI results', [
+        ('upi.bank', 'Bank statement uploaded → everyone who makes UPI results'),
+        ('upi.waiting', 'UPI result sent for approval → everyone who can approve UPI results'),
+        ('upi.reminder', 'Daily reminder: UPI results waiting over 24 hours → everyone who can approve'),
+        ('upi.decided', 'Another Checker already decided a UPI result → the other Checkers'),
+        ('upi.approved', 'UPI result approved → its maker'),
+        ('upi.sent_back', 'UPI result sent back with comments → its maker'),
+        ('upi.rejected', 'UPI result rejected with the reason → its maker'),
+        ('upi.done', 'UPI result marked uploaded to AllCloud → the Checker who approved it and Admins'),
+        ('upi.whatsapp', 'WhatsApp is not linked any more (daily check) → Admins'),
+    ]),
     ('Accounts', [
         ('acct.joined', 'Invited member joined → the Admin who invited them'),
         ('acct.role_changed', 'Role changed → the member'),
