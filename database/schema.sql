@@ -161,7 +161,7 @@ CREATE TABLE IF NOT EXISTS nach_uploaded (
   at TEXT
 );
 
--- ============ UPI reconciliation
+-- ============ UPI reconciliation (first version, no longer used; kept so older databases stay as they were)
 
 -- UPI reconciliation sessions
 CREATE TABLE IF NOT EXISTS sessions (
@@ -269,28 +269,160 @@ CREATE TABLE IF NOT EXISTS upload_history (
   at TEXT
 );
 
+-- ============ UPI reconciliation (schema upi; the older public tables above are no longer used)
+
+CREATE SCHEMA IF NOT EXISTS upi;
+
+-- one UPI result: its credits with their results (JSON), status, maker and checker
+CREATE TABLE IF NOT EXISTS upi.runs (
+  id TEXT PRIMARY KEY,
+  at TEXT,
+  by_user TEXT,
+  status TEXT,
+  maker TEXT,
+  owner TEXT,
+  checker TEXT,
+  approved_at TEXT,
+  comment TEXT,
+  period_from TEXT,
+  period_to TEXT,
+  rows TEXT,
+  shots TEXT,
+  summary TEXT,
+  decisions TEXT,
+  files TEXT,
+  matched_at TEXT,
+  matched_by TEXT,
+  f1_dl INTEGER DEFAULT 0,
+  uploaded_by TEXT,
+  uploaded_at TEXT,
+  closed_by TEXT,
+  closed_at TEXT
+);
+
+-- bank statements uploaded for a result (the file itself is in stored_files)
+CREATE TABLE IF NOT EXISTS upi.bank_files (
+  id TEXT PRIMARY KEY,
+  run_id TEXT,
+  bank TEXT,
+  file TEXT,
+  stored TEXT,
+  fingerprint TEXT,
+  by_user TEXT,
+  at TEXT,
+  n_rows INTEGER,
+  n_upi INTEGER,
+  period_from TEXT,
+  period_to TEXT
+);
+
+-- Detailed Due Reports and LMS collection reports (the newest Due Report per product is used)
+CREATE TABLE IF NOT EXISTS upi.ref_files (
+  id TEXT PRIMARY KEY,
+  kind TEXT,
+  file TEXT,
+  stored TEXT,
+  fingerprint TEXT,
+  by_user TEXT,
+  at TEXT,
+  n_rows INTEGER,
+  period_from TEXT,
+  period_to TEXT
+);
+
+-- WhatsApp messages read from the collection group(s)
+CREATE TABLE IF NOT EXISTS upi.wa_messages (
+  msg_id TEXT PRIMARY KEY,
+  grp TEXT,
+  ts TEXT,
+  sender TEXT,
+  from_me INTEGER,
+  text TEXT,
+  n_images INTEGER,
+  source TEXT,
+  fetched_by TEXT,
+  fetched_at TEXT
+);
+
+-- payment screenshots (encrypted with SCREENSHOT_KEY) and what OCR read; the image is removed after the keep period
+CREATE TABLE IF NOT EXISTS upi.wa_images (
+  img_id TEXT PRIMARY KEY,
+  msg_id TEXT,
+  grp TEXT,
+  ts TEXT,
+  sender TEXT,
+  caption TEXT,
+  sha256 TEXT,
+  data BYTEA,
+  enc INTEGER DEFAULT 0,
+  ocr TEXT,
+  fetched_at TEXT,
+  deleted_at TEXT
+);
+
+-- payer memory: which LAN each UPI ID paid (from LMS and approved results)
+CREATE TABLE IF NOT EXISTS upi.payer_seen (
+  utr TEXT PRIMARY KEY,
+  vpa TEXT,
+  lan TEXT,
+  source TEXT,
+  at TEXT
+);
+
+-- every UTR sent to AllCloud by the portal (never sent twice)
+CREATE TABLE IF NOT EXISTS upi.uploaded (
+  utr TEXT PRIMARY KEY,
+  run_id TEXT,
+  lan TEXT,
+  amount DOUBLE PRECISION,
+  date TEXT,
+  at TEXT
+);
+
+-- WhatsApp sender -> Collection Executive
+CREATE TABLE IF NOT EXISTS upi.agents (
+  phone TEXT PRIMARY KEY,
+  name TEXT,
+  executive TEXT,
+  by_user TEXT,
+  at TEXT
+);
+
+-- WhatsApp tasks (link, download, daily check) and how they ended
+CREATE TABLE IF NOT EXISTS upi.wa_jobs (
+  id TEXT PRIMARY KEY,
+  kind TEXT,
+  by_user TEXT,
+  at TEXT,
+  status TEXT,
+  detail TEXT,
+  finished_at TEXT
+);
+
 -- ============ Starting roles (Admin is built into the portal and always has every permission)
 
 INSERT INTO roles (name, description, perms, updated_by, updated_at)
 VALUES ('Accounts', 'Sees NACH results; uploads bank statements for UPI.',
-  '["nach.home.view", "nach.runs.view", "nach.files.download", "nach.zip.download", "upi.session.view", "upi.results.view", "upi.bank"]',
+  '["nach.home.view", "nach.runs.view", "nach.files.download", "nach.zip.download", "upi.home.view", "upi.runs.view", "upi.files.download", "upi.bank"]',
   'system', to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
 ON CONFLICT (name) DO NOTHING;
 
 INSERT INTO roles (name, description, perms, updated_by, updated_at)
 VALUES ('Checker', 'Checks and approves NACH results.',
-  '["nach.home.view", "nach.runs.view", "nach.files.download", "nach.zip.download", "nach.approvals.view", "nach.run.approve", "nach.run.send_back", "nach.run.reject", "upi.results.view"]',
+  '["nach.home.view", "nach.runs.view", "nach.files.download", "nach.zip.download", "nach.approvals.view", "nach.run.approve", "nach.run.send_back", "nach.run.reject", "upi.home.view", "upi.runs.view", "upi.files.download", "upi.approvals.view", "upi.run.approve", "upi.run.send_back", "upi.run.reject", "upi.agents.view"]',
   'system', to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
 ON CONFLICT (name) DO NOTHING;
 
 INSERT INTO roles (name, description, perms, updated_by, updated_at)
 VALUES ('Operations', 'Prepares NACH results and marks them uploaded to AllCloud.',
-  '["nach.home.view", "nach.runs.view", "nach.files.download", "nach.zip.download", "nach.new.view", "nach.run.create", "nach.run.send", "nach.run.mark_uploaded", "nach.master.view", "nach.master.edit", "upi.session.view", "upi.results.view", "upi.ac", "upi.whatsapp", "upi.match"]',
+  '["nach.home.view", "nach.runs.view", "nach.files.download", "nach.zip.download", "nach.new.view", "nach.run.create", "nach.run.send", "nach.run.mark_uploaded", "nach.master.view", "nach.master.edit", "upi.home.view", "upi.runs.view", "upi.files.download", "upi.inputs", "upi.whatsapp", "upi.run.create", "upi.agents.view", "upi.agents.edit"]',
   'system', to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
 ON CONFLICT (name) DO NOTHING;
 
 -- tells the portal the starting roles are in place (roles Admin deletes later stay deleted)
 INSERT INTO settings (key, value, by_user, at) VALUES ('roles_seeded', '1', 'system', to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+ON CONFLICT (key) DO NOTHING;
+INSERT INTO settings (key, value, by_user, at) VALUES ('upi_roles_seeded', '1', 'system', to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
 ON CONFLICT (key) DO NOTHING;
 
 COMMIT;

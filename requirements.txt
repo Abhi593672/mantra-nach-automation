@@ -7,6 +7,11 @@ openpyxl==3.1.5
 pyxlsb==1.0.10
 psycopg[binary]==3.3.9
 python-dotenv==1.2.3
-# UPI side only: reads payment screenshots. Also needs the Tesseract program on the server (see packages.txt / SETUP.md).
-pytesseract==0.3.13
+# UPI reconciliation
 Pillow==12.3.0
+rapidocr-onnxruntime==1.2.3      # reads payment screenshots (UTR, amount, date)
+onnxruntime==1.29.0
+opencv-python==5.0.0.93           # needed by RapidOCR (servers: libgl1, see SETUP.md)
+rapidfuzz==4.0.1                 # customer names with small spelling differences
+cryptography==50.0.1             # screenshots are stored encrypted (SCREENSHOT_KEY)
+playwright==1.66.1               # the WhatsApp Web bot; after installing: playwright install --with-deps chromium

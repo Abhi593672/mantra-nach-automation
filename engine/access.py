@@ -45,19 +45,34 @@ CATALOG = [
         ('nach.master.view', 'Open LAN master'),
         ('nach.master.edit', 'Add or update LANs'),
     ]),
-    ('UPI reconciliation (shown only when switched on)', [
-        ('upi.session.view', 'Open Today’s session'),
-        ('upi.results.view', 'Open Results, Output files and Session history'),
-        ('upi.bank', 'Upload bank statements'),
-        ('upi.ac', 'Upload AllCloud reports'),
-        ('upi.whatsapp', 'WhatsApp payments and screenshots'),
-        ('upi.match', 'Start matching'),
+    ('UPI home and results (shown only when UPI is switched on)', [
+        ('upi.home.view', 'Open UPI home (waiting for you, find a payment)'),
+        ('upi.runs.view', 'Open All UPI results and a result’s details'),
+        ('upi.files.download', 'Download a UPI result’s files (the AllCloud file only after approval)'),
+    ]),
+    ('New reconciliation', [
+        ('upi.bank', 'Upload bank statements (Accounts)'),
+        ('upi.inputs', 'Upload Due Reports and LMS reports'),
+        ('upi.whatsapp', 'Download WhatsApp payments and upload a chat ZIP'),
+        ('upi.run.create', 'Match, fix exceptions and send UPI results for approval; mark own results uploaded'),
+        ('upi.drafts.all', 'Delete anyone’s UPI draft'),
+    ]),
+    ('UPI approvals (checker)', [
+        ('upi.approvals.view', 'Open UPI approvals'),
+        ('upi.run.approve', 'Approve UPI results'),
+        ('upi.run.send_back', 'Send UPI results back to fix'),
+        ('upi.run.reject', 'Reject UPI results'),
+    ]),
+    ('Agent list', [
+        ('upi.agents.view', 'Open the agent list'),
+        ('upi.agents.edit', 'Add or change agents'),
     ]),
     ('Administration', [
         ('admin.members', 'Add and change members'),
         ('admin.roles', 'Create and change roles and permissions'),
         ('admin.settings', 'Change settings'),
         ('admin.log', 'See the activity log'),
+        ('admin.whatsapp', 'Link the WhatsApp number and set the collection groups (UPI)'),
         ('nach.run.hand_over', 'Hand a NACH result to another person'),
     ]),
 ]
@@ -68,26 +83,34 @@ LABEL = {p: label for _, items in CATALOG for p, label in items}
 PAGES = {
     'NACH · Home': 'nach.home.view', 'NACH · Runs': 'nach.runs.view', 'NACH · Run': 'nach.runs.view',
     'NACH · New Run': 'nach.new.view', 'NACH · Approvals': 'nach.approvals.view', 'NACH · Master Upload': 'nach.master.view',
-    'Daily Session': 'upi.session.view', 'Results': 'upi.results.view', 'Reports': 'upi.results.view',
-    'Session History': 'upi.results.view', 'WhatsApp Download': 'upi.whatsapp', 'Downloaded Payments': 'upi.whatsapp',
-    'Start Matching': 'upi.match',
+    'UPI · Home': 'upi.home.view', 'UPI · Runs': 'upi.runs.view', 'UPI · Run': 'upi.runs.view',
+    'UPI · New Run': ('upi.bank', 'upi.inputs', 'upi.whatsapp', 'upi.run.create'), 'UPI · Approvals': 'upi.approvals.view',
+    'UPI · Agents': 'upi.agents.view',
     'Admin · Members': 'admin.members', 'Admin · Roles': 'admin.roles', 'Admin · Settings': 'admin.settings',
-    'Admin · Log': 'admin.log', 'Admin · Failed UPI': 'admin.log',
+    'Admin · Log': 'admin.log', 'Admin · WhatsApp': 'admin.whatsapp',
     'Admin': ('admin.members', 'admin.roles', 'admin.settings', 'admin.log'),   # the older single Admin page: any one of these
+}
+
+# UPI access of the starting roles (also added once to those roles in an existing database, see init)
+UPI_DEFAULTS = {
+    'Operations': ['upi.home.view', 'upi.runs.view', 'upi.files.download', 'upi.inputs', 'upi.whatsapp', 'upi.run.create',
+                   'upi.agents.view', 'upi.agents.edit'],
+    'Checker': ['upi.home.view', 'upi.runs.view', 'upi.files.download', 'upi.approvals.view', 'upi.run.approve',
+                'upi.run.send_back', 'upi.run.reject', 'upi.agents.view'],
+    'Accounts': ['upi.home.view', 'upi.runs.view', 'upi.files.download', 'upi.bank'],
 }
 
 # the roles the portal starts with: exactly the access they had before roles became editable
 DEFAULT_ROLES = {
     'Operations': ('Prepares NACH results and marks them uploaded to AllCloud.', [
         'nach.home.view', 'nach.runs.view', 'nach.files.download', 'nach.zip.download', 'nach.new.view', 'nach.run.create',
-        'nach.run.send', 'nach.run.mark_uploaded', 'nach.master.view', 'nach.master.edit',
-        'upi.session.view', 'upi.results.view', 'upi.ac', 'upi.whatsapp', 'upi.match']),
+        'nach.run.send', 'nach.run.mark_uploaded', 'nach.master.view', 'nach.master.edit', *UPI_DEFAULTS['Operations']]),
     'Checker': ('Checks and approves NACH results.', [
         'nach.home.view', 'nach.runs.view', 'nach.files.download', 'nach.zip.download', 'nach.approvals.view',
-        'nach.run.approve', 'nach.run.send_back', 'nach.run.reject', 'upi.results.view']),
+        'nach.run.approve', 'nach.run.send_back', 'nach.run.reject', *UPI_DEFAULTS['Checker']]),
     'Accounts': ('Sees NACH results; uploads bank statements for UPI.', [
         'nach.home.view', 'nach.runs.view', 'nach.files.download', 'nach.zip.download',
-        'upi.session.view', 'upi.results.view', 'upi.bank']),
+        *UPI_DEFAULTS['Accounts']]),
 }
 
 _cache: dict = {}
@@ -98,12 +121,21 @@ def init() -> None:
     """Create the roles table. The first time only, fill it with the starting roles (Admin may delete them later)."""
     with db.conn() as c:
         c.execute('CREATE TABLE IF NOT EXISTS roles(name TEXT PRIMARY KEY, description TEXT, perms TEXT, updated_by TEXT, updated_at TEXT)')
+    upi_done = db.get_setting('upi_roles_seeded', '') == '1'
     if db.get_setting('roles_seeded', '') != '1':      # only the very first time: roles Admin deletes stay deleted
         if not db.one('SELECT 1 AS x FROM roles'):
             for name, (desc, perms) in DEFAULT_ROLES.items():
                 db.execute('INSERT INTO roles(name, description, perms, updated_by, updated_at) VALUES(?,?,?,?,?)',
                            (name, desc, json.dumps(perms), 'system', db.now()))
+        db.set_setting('upi_roles_seeded', '1', 'system')   # the starting roles above already have their UPI access
         db.set_setting('roles_seeded', '1', 'system')
+    elif not upi_done:                                 # once, in a database made before UPI: the starting roles get UPI access
+        for r in db.rows('SELECT name, perms FROM roles'):
+            if r['name'] in UPI_DEFAULTS:
+                perms = sorted(set(json.loads(r['perms'] or '[]')) | set(UPI_DEFAULTS[r['name']]))
+                db.execute('UPDATE roles SET perms=? WHERE name=?', (json.dumps(perms), r['name']))
+                db.audit('system', '', 'Role changed', f"{r['name']}: UPI access added ({', '.join(UPI_DEFAULTS[r['name']])})")
+        db.set_setting('upi_roles_seeded', '1', 'system')
     _cache.clear()
 
 

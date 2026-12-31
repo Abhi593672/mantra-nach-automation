@@ -8,11 +8,11 @@ the pattern of the neighbouring file rather than inventing a new one.
 | Layer | Where | Does | Never does |
 |---|---|---|---|
 | Start-up and routing | `app.py` | Loads secrets, runs the sign-in gate, draws the menu and Home, sends each page to its screen | Business rules, SQL for features, forms with logic |
-| Screens (UI) | `screens/` – `auth.py`, `navigation.py`, `admin.py`, `nach/*.py` | Draw the page, read the form, call **one** engine function, show its message or error | Checks, SQL, sending emails, writing the log |
-| Services (rules) | `engine/` – `members.py`, `access.py`, `nach/runs.py`, `nach/master.py`, `nach/archive.py`, `nach/lookup.py` | Business rules, validation, writing the activity log, triggering notices | Streamlit calls (`st.*`) |
-| Notices | `engine/mail.py` (sending, switches), `engine/nach/notify.py` (NACH emails), `engine/members.py` (account emails) | Build and send emails; never stop the step that caused them | Change data |
-| Data access | `engine/db.py` (`one`, `rows`, `execute`, `conn`, settings, users, sign-in keys), `engine/nach/store.py` (NACH tables) | All SQL, always with `?` placeholders | Business decisions |
-| Constants | `engine/nach/rules.py` (statuses, codes, columns, `STATUS_TEXT`), `engine/access.py` (`CATALOG`, `PAGES`), `engine/mail.py` (`NOTICES`) | One definition of each name, label and number | — |
+| Screens (UI) | `screens/` – `auth.py`, `navigation.py`, `admin.py`, `nach/*.py`, `upi/*.py` | Draw the page, read the form, call **one** engine function, show its message or error | Checks, SQL, sending emails, writing the log |
+| Services (rules) | `engine/` – `members.py`, `access.py`, `nach/runs.py`, `nach/master.py`, `nach/archive.py`, `nach/lookup.py`, `upi/runs.py`, `upi/whatsapp.py`, `upi/agents.py` | Business rules, validation, writing the activity log, triggering notices | Streamlit calls (`st.*`) |
+| Notices | `engine/mail.py` (sending, switches), `engine/nach/notify.py` (NACH emails), `engine/upi/notify.py` (UPI emails), `engine/members.py` (account emails) | Build and send emails; never stop the step that caused them | Change data |
+| Data access | `engine/db.py` (`one`, `rows`, `execute`, `conn`, settings, users, sign-in keys), `engine/nach/store.py` (NACH tables), `engine/upi/store.py` (UPI tables, schema `upi`) | All SQL, always with `?` placeholders | Business decisions |
+| Constants | `engine/nach/rules.py` (statuses, codes, columns, `STATUS_TEXT`), `engine/upi/rules.py` (credit kinds, results, LAN pairing points, AllCloud layout), `engine/access.py` (`CATALOG`, `PAGES`), `engine/mail.py` (`NOTICES`) | One definition of each name, label and number | — |
 | Shared UI pieces | `ui.py` (header, cards, banner, pill, timeline, brand CSS), `screens/nach/common.py` (who/when/inr, download with logging, searchable table, summary cards, empty File 1 box) | Reused by every screen | Feature-specific logic |
 
 ## 2. Validation and errors
@@ -20,7 +20,7 @@ the pattern of the neighbouring file rather than inventing a new one.
 * Every check lives in the engine, so no screen (or future API) can skip it. Examples: `members.check_new`,
   `members.check_password`, `db.password_problem`, `db.valid_email`, the checks at the top of `nach.runs.*`.
 * A problem the person must fix raises the layer's error with plain words for the screen:
-  `members.MemberError`, `access.RoleError`, `nach.NachError` (and `nach.AlreadyDone` with the earlier run's ID).
+  `members.MemberError`, `access.RoleError`, `nach.NachError` (and `nach.AlreadyDone` with the earlier run's ID), `upi.UpiError`.
 * Screens catch only those errors and show `str(e)`. Never show a Python error, SQL or a stack trace to a user.
 * Engine functions that change something return the message to show (e.g. `members.set_email(...) -> str`).
   In `screens/admin.py`, forms call them through `_act(lambda: ...)`.
@@ -31,7 +31,8 @@ the pattern of the neighbouring file rather than inventing a new one.
   `access.can(role, 'perm')` / `can_open`; the engine re-checks rules that must hold whatever is ticked
   (maker ≠ checker, only the maker marks uploaded, the last active Admin stays).
 * SQL only with `?` placeholders through `db.*`; never build SQL from user text.
-* Secrets only in hosting secrets / environment variables (`DATABASE_URL`, `FIRST_ADMIN_*`, `BREVO_API_KEY`, `MAIL_FROM`).
+* Secrets only in hosting secrets / environment variables (`DATABASE_URL`, `FIRST_ADMIN_*`, `BREVO_API_KEY`, `MAIL_FROM`,
+  `SCREENSHOT_KEY`). The WhatsApp login folder (`WA_SESSION_DIR`) is a secret too: never copied, committed or logged.
   Never in code, the README, tests, logs, emails or chat. Passwords, codes and invite tokens are stored only as hashes.
 * Messages never reveal whether an email ID has an account (forgot password, invites).
 * Real customer data is never committed; tests use made-up rows (`tests/conftest.py`).
@@ -45,12 +46,13 @@ the pattern of the neighbouring file rather than inventing a new one.
   `nach/notify.py` or `members.py` that calls `mail.send(..., kind='...')`. Call it with `notify.safely(...)` or after
   the change is saved, so a failed email never undoes or blocks the step.
 * **A setting:** `db.get_setting(key, default)` / `db.set_setting(key, value, user)`; shown on Admin → Settings.
-* **A table or column:** in `engine/db.py` `SCHEMA` (shared) or `engine/nach/store.py` (NACH), added so existing
+* **A table or column:** in `engine/db.py` `SCHEMA` (shared), `engine/nach/store.py` (NACH) or `engine/upi/store.py`
+  (UPI, always `upi.<table>`), added so existing
   databases keep working (`CREATE TABLE IF NOT EXISTS`, add-column migrations).
 
 ## 5. Style
 
-* Python 3.12, `ruff check app.py ui.py screens engine/nach engine/db.py engine/mail.py engine/access.py engine/members.py tests`
+* Python 3.12, `ruff check app.py ui.py screens engine tests`
   must pass (rules in `pyproject.toml`).
 * Plain English in the UI and in messages: short sentences, the action to take, no jargon. Dates `DD-MM-YYYY`, money `₹ 1,23,456`.
 * A docstring at the top of each file saying what it holds; short comments only where the reason is not obvious.
@@ -79,8 +81,12 @@ the pattern of the neighbouring file rather than inventing a new one.
 5. After pushing to `main`, **reboot the Streamlit Cloud app** (Manage app → ⋮ → Reboot): Streamlit Cloud can keep
    old copies of changed engine files in memory, which breaks the page until a reboot.
 
-## 7. Known older code
+## 7. UPI reconciliation
 
-The UPI reconciliation pages (bottom of `app.py`) and their engine files (`engine/service.py`, `ocr.py`, `sources.py`,
-`whatsapp.py`, `outputs.py`, `matcher.py`) predate these conventions and are hidden for now. When UPI is picked up again,
-move its pages to `screens/upi/` and bring those files in line before adding features.
+UPI lives in `engine/upi/` and `screens/upi/` and never imports NACH code except the shared Excel helpers
+(`engine/nach/excel.py`: `sheet_rows`, `style`) and screen helpers (`screens/nach/common.py`: names, dates, money).
+Its tables are in the schema `upi` (local SQLite: a second file attached as `upi` in `db.conn`). The matching rules are
+pure functions in `engine/upi/matching.py` with their points in `engine/upi/rules.py`; change a rule there, add a test in
+`tests/test_upi_matching.py`, and re-check accuracy against a statement Ops already worked on (`matching.accuracy`):
+"wrong" must stay 0. The WhatsApp bot (`engine/upi/whatsapp.py`, `wa_collect.js`) only reads; it must never type or send.
+The first UPI version (sessions, bank_rows… in `public`) was removed; its tables stay so older databases are unchanged.

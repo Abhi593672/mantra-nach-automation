@@ -10,3 +10,6 @@ real_files/
 
 # settings with real values - never commit
 .env
+
+# made-up sample files are created by tools/, not stored in git
+sample_data/
