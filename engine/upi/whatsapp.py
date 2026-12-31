@@ -200,17 +200,55 @@ def start_download(day_from: str, day_to: str, user: str) -> str:
     return _start('download', user, _download, groups, day_from, day_to, user)
 
 
+_PICK_CHAT = """name => {
+  const pane = document.querySelector('#pane-side') || document.querySelector('[aria-label="Chat list"]');
+  const span = pane && [...pane.querySelectorAll('span[title]')].find(s => s.getAttribute('title') === name);
+  if (!span) return false;
+  const row = span.closest('[role="listitem"], [role="row"], [tabindex]') || span;
+  for (const t of ['mousedown', 'mouseup', 'click']) row.dispatchEvent(new MouseEvent(t, {bubbles: true, cancelable: true, view: window}));
+  return true;
+}"""
+
+
+def _close_popups(page) -> None:
+    """After linking, WhatsApp may show a pop-up (notifications, what's new) over the page: close it."""
+    for _ in range(3):
+        page.keyboard.press('Escape')
+        time.sleep(0.5)
+    for label in ('OK', 'Continue', 'Not now', 'Close', 'Got it'):
+        b = page.locator(f'[role="dialog"] button:has-text("{label}"), div[data-animate-modal-popup] button:has-text("{label}")').first
+        if b.count():
+            try:
+                b.click(timeout=3000)
+                time.sleep(0.5)
+            except Exception:
+                pass
+
+
 def _open_group(page, name: str) -> None:
-    box = page.locator(SEARCH).first
-    box.click()
-    box.fill(name)
-    time.sleep(2)
-    hit = page.locator(f'{CHAT_LIST} span[title="{name}"]').first
-    if not hit.count():
+    """Open the group from the chat list (searching for it first if it is not in view). Works even when a pop-up
+    covers the page: the clicks are sent to the chat row itself."""
+    _close_popups(page)
+    opened = page.evaluate(_PICK_CHAT, name)
+    if not opened:
+        box = page.locator(SEARCH).first
+        box.fill(name, timeout=15000, force=True)
+        time.sleep(2.5)
+        opened = page.evaluate(_PICK_CHAT, name)
+    if not opened:
         raise UpiError(f'The group "{name}" was not found. Check the group name, and that the linked number is in the group.')
-    hit.click()
     page.wait_for_function("name => (document.querySelector('#main header')?.innerText || '').startsWith(name)",
                            arg=name, timeout=20000)
+
+
+def _debug_picture(page) -> str:
+    """A picture of what the hidden browser showed when a download failed (for support; kept on the server only)."""
+    try:
+        path = os.path.join(session_dir(), '..', 'whatsapp_last_error.png')
+        page.screenshot(path=path)
+        return os.path.abspath(path)
+    except Exception:
+        return ''
 
 
 def _wait_sync(page) -> None:
@@ -239,9 +277,16 @@ def _download(groups: list, day_from: str, day_to: str, user: str) -> dict:
                                '(Administration → WhatsApp link). Meanwhile, use the ZIP backup.')
             for g in groups:
                 _say(f'Opening the group "{g}"…')
-                _open_group(page, g)
-                _wait_sync(page)
-                page.wait_for_selector('#main div[role="row"]', timeout=30000)
+                try:
+                    _wait_sync(page)               # a newly linked device first copies the history
+                    _open_group(page, g)
+                    _wait_sync(page)               # the group's own "Syncing older messages" shows once it is open
+                    page.wait_for_selector('#main div[role="row"]', timeout=30000)
+                except UpiError:
+                    raise
+                except Exception as e:
+                    pic = _debug_picture(page)
+                    raise RuntimeError(f'{type(e).__name__} while opening "{g}". Screen saved: {pic}') from e
                 _say(f'Reading "{g}" from {day_from} to {day_to}…')
                 msgs = page.evaluate(_JS, {'fromMs': _ms(day_from), 'toMs': _ms(day_to, end=True), 'withImages': True})
                 for m in msgs:
