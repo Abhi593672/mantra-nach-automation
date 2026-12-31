@@ -153,6 +153,8 @@ def unlink(user: str) -> str:
     if busy():
         raise UpiError('WhatsApp is busy with another task. Try again in a minute.')
     shutil.rmtree(session_dir(), ignore_errors=True)
+    if os.path.isdir(os.path.join(session_dir(), 'Default')):     # a file was still in use: the old login is still there
+        raise UpiError('The old WhatsApp login could not be removed (a file is still in use). Wait a minute and try again.')
     for k in ('upi_wa_linked_at', 'upi_wa_linked_by', 'upi_wa_health'):
         db.set_setting(k, '', user)
     db.audit(user, '', 'WhatsApp unlinked on the server', '')

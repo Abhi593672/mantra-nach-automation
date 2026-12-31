@@ -8,7 +8,7 @@ import streamlit as st
 import ui
 from engine import db, upi
 
-from .common import act, when, who
+from .common import when, who
 
 
 def render(user, role):
@@ -33,18 +33,19 @@ def render(user, role):
             ui.banner('<b>Not linked any more</b> (the phone logged the portal out, or WhatsApp ended the session). Link it again below.', 'bad')
         else:
             ui.banner('Not linked yet.', 'none')
-        a, b, c = st.columns(3)
         busy = upi.whatsapp.busy()
         linked = bool(info['linked_at']) and info['health'] != 'unlinked'
-        if a.button('Link again (check)' if linked else 'Link WhatsApp (show QR)', type='secondary' if linked else 'primary',
-                    width='stretch', disabled=busy, key='wa_link'):
+        a, b = st.columns(2)
+        if linked:
+            if a.button('Unlink and show a new QR', type='primary', width='stretch', disabled=busy, key='wa_relink'):
+                _start(lambda: (upi.whatsapp.unlink(user), upi.whatsapp.start_link(user)))
+            if b.button('Check the link now', width='stretch', disabled=busy, key='wa_check'):
+                _start(lambda: upi.whatsapp.start_health(user))
+            st.caption('The portal has its own WhatsApp login, separate from WhatsApp Web in your Chrome. On the phone it is listed '
+                       'under Linked devices. "Unlink and show a new QR" removes the portal\'s login and shows a new QR to scan; '
+                       'afterwards also log out the old device on the phone.')
+        elif a.button('Link WhatsApp (show QR)', type='primary', width='stretch', disabled=busy, key='wa_link'):
             _start(lambda: upi.whatsapp.start_link(user))
-        if b.button('Check the link now', width='stretch', disabled=busy or not info['linked_at'], key='wa_check'):
-            _start(lambda: upi.whatsapp.start_health(user))
-        with c.popover('Unlink', width='stretch', disabled=busy or not info['linked_at']):
-            st.caption('The portal forgets this login. Also remove it on the phone: WhatsApp → Linked devices → Log out.')
-            if st.button('Unlink now', key='wa_unlink'):
-                act('Unlinking', lambda: upi.whatsapp.unlink(user))
         _progress()
         st.caption('To link: open WhatsApp on the company phone → ⋮ (or Settings) → Linked devices → Link a device → scan the QR '
                    'that appears here. The first time, WhatsApp copies the chat history from the phone: keep the phone online. '
