@@ -28,6 +28,10 @@ def fresh_db(tmp_path, monkeypatch):
     monkeypatch.setattr(store, '_ready', False)
     from engine.nach import runs
     runs._changed()
+    from engine.upi import runs as upi_runs
+    from engine.upi import store as upi_store
+    monkeypatch.setattr(upi_store, '_ready', False)
+    upi_runs._changed()
     db._settings_cache['map'] = None
     if PG_URL:
         monkeypatch.setattr(db, 'DATABASE_URL', PG_URL)
@@ -36,6 +40,7 @@ def fresh_db(tmp_path, monkeypatch):
         with psycopg.connect(PG_URL, autocommit=True) as c:
             c.execute('DROP SCHEMA public CASCADE')
             c.execute('CREATE SCHEMA public')
+            c.execute('DROP SCHEMA IF EXISTS upi CASCADE')
         db._pg_idle.clear()
     yield
 
