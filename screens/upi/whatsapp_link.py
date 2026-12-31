@@ -18,6 +18,9 @@ def render(user, role):
     err = st.session_state.pop('wa_error', None)
     if err:
         ui.banner(ui.esc(err), 'bad')
+    done = st.session_state.pop('wa_done', None)
+    if done:
+        ui.banner(ui.esc(done), 'good')
     if not upi.images.encrypted():
         ui.banner('Screenshots are saved <b>without encryption</b>: SCREENSHOT_KEY is not set on the server. Ask DevOps to add it '
                   '(see SETUP.md).', 'warn')
@@ -32,7 +35,9 @@ def render(user, role):
             ui.banner('Not linked yet.', 'none')
         a, b, c = st.columns(3)
         busy = upi.whatsapp.busy()
-        if a.button('Link WhatsApp (show QR)', type='primary', width='stretch', disabled=busy, key='wa_link'):
+        linked = bool(info['linked_at']) and info['health'] != 'unlinked'
+        if a.button('Link again (check)' if linked else 'Link WhatsApp (show QR)', type='secondary' if linked else 'primary',
+                    width='stretch', disabled=busy, key='wa_link'):
             _start(lambda: upi.whatsapp.start_link(user))
         if b.button('Check the link now', width='stretch', disabled=busy or not info['linked_at'], key='wa_check'):
             _start(lambda: upi.whatsapp.start_health(user))
@@ -42,7 +47,8 @@ def render(user, role):
                 act('Unlinking', lambda: upi.whatsapp.unlink(user))
         _progress()
         st.caption('To link: open WhatsApp on the company phone → ⋮ (or Settings) → Linked devices → Link a device → scan the QR '
-                   'that appears here. The first time, WhatsApp copies the chat history from the phone: keep the phone online.')
+                   'that appears here. The first time, WhatsApp copies the chat history from the phone: keep the phone online. '
+                   'A QR appears only when no number is linked; to change the number, Unlink first.')
     with st.container(border=True):
         st.markdown('**Number and groups**')
         with st.form('wa_settings', border=False):
@@ -87,7 +93,7 @@ def _progress():
         return
     st.session_state.wa_watch = False
     if s['status'] == 'done':
-        ui.toast_next(str(s['result']))
+        st.session_state.wa_done = str(s['result'])
     else:
         st.session_state.wa_error = s['text']
     st.rerun(scope='app')

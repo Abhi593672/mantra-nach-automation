@@ -119,6 +119,12 @@ def _link(user: str) -> str:
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         ctx, page, ok = _open(p, 15)
+        if ok:                         # this server already has a working login: nothing to scan
+            ctx.close()
+            db.set_setting('upi_wa_health', 'ok', user)
+            db.set_setting('upi_wa_health_at', db.now(), user)
+            return ('WhatsApp is already linked, so no QR code is needed. To link a different number, '
+                    'click Unlink first, then Link WhatsApp.')
         try:
             end = time.time() + LINK_SECONDS
             while not ok and time.time() < end:
