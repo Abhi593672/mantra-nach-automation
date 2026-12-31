@@ -1,19 +1,16 @@
 """Administration, four pages: Members (list -> member / Add member), Roles & permissions (list -> role / Add role),
 Settings and the Activity log. Every check and change is in the engine (members.py, access.py, db settings);
 this file only draws the pages."""
-import os
 import time
 
 import pandas as pd
 import streamlit as st
 
 import ui
-from engine import access, db, mail, members, nach, service
+from engine import access, db, mail, members, nach, upi
 
 from .auth import IDLE_MINUTES, PASSWORD_RULE
 from .navigation import upi_on
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _act(fn, doing='Saving', then=None):
@@ -321,7 +318,7 @@ def _role(user, name):
         _act(delete, 'Deleting the role', then=lambda: _show('list', adm_role=None))
 
 
-# ---------- Settings, Activity log, Failed UPI runs ----------
+# ---------- Settings, Activity log ----------
 
 def settings_page(user):
     ui.header('Administration', 'Settings', 'NACH settings, sign-in rules, email notices and the database.')
@@ -352,14 +349,19 @@ def settings_page(user):
             db.set_setting('show_upi', 'on' if new_up else 'off', user)
             db.audit(user, '', 'UPI reconciliation shown' if new_up else 'UPI reconciliation hidden')
             ui.toast_next('UPI reconciliation ' + ('shown.' if new_up else 'hidden.')); st.rerun()
+        if up:
+            uap = upi.approval_on()
+            new_uap = st.toggle('A Checker must approve each UPI result before the AllCloud file can be downloaded', value=uap)
+            if new_uap != uap:
+                db.set_setting('upi_approval', 'on' if new_uap else 'off', user)
+                ui.toast_next('UPI approval switched ' + ('on.' if new_uap else 'off.')); st.rerun()
+            st.caption('The WhatsApp number, collection groups and how long screenshots are kept are on **WhatsApp link**.')
     with st.container(border=True):
         st.markdown('**Contacts and names**')
         with st.form('names', border=False):
             hc = st.text_input('Help contact shown in the menu (email or phone)', value=db.get_setting('help_contact', ''))
-            wg = (st.text_input('WhatsApp collection group name (UPI)', value=db.get_setting('wa_group', '')) if upi_on()
-                  else db.get_setting('wa_group', ''))
             if st.form_submit_button('Save'):
-                for k, val in (('help_contact', hc.strip()), ('wa_group', wg.strip())):
+                for k, val in (('help_contact', hc.strip()),):
                     if val != db.get_setting(k, ''):
                         db.set_setting(k, val, user)
                 ui.toast_next('Contacts and names saved.'); st.rerun()
@@ -375,9 +377,6 @@ def settings_page(user):
             ms = (time.time() - t0) / 3 * 1000
             st.info(f'One trip to the database takes about **{ms:.0f} ms**. A screen needs 3 to 6 trips. '
                     + ('That is slow: the database is far from where the portal runs.' if ms > 150 else 'That is fine.'))
-    if upi_on():
-        with st.expander('UPI configuration (config.json)'), open(os.path.join(ROOT, 'config.json')) as fh:
-            st.code(fh.read(), language='json')
 
 
 def log_page():
@@ -395,22 +394,6 @@ def log_page():
                      hide_index=True, width='stretch')
 
 
-def failed_upi_page(user):
-    ui.header('Administration', 'Failed UPI runs', 'UPI sessions that failed or got stuck, with a way to restart them.')
-    bad = db.rows("SELECT id, status, match_start, error FROM sessions WHERE status IN ('FAILED','LOCKED','MATCHING')")
-    if not bad:
-        st.success('No failed or stuck sessions.')
-    for b in bad:
-        st.error(f"{b['id']} \u00b7 {b['status']} \u00b7 started {b['match_start']}")
-        if b['error']:
-            st.code(b['error'][:1500])
-        if st.button(f"Restart {b['id']} with the same locked data", key='r' + b['id']):
-            try:
-                service.restart(b['id'], user); st.success('Restarted and completed.'); st.rerun()
-            except Exception:
-                st.error('The restart did not complete. Check the session in Session history and try again.')
-
-
 def render(page, user, role):
     """One Administration page (the menu only shows the pages this role may open)."""
     if page == 'Admin \u00b7 Members':
@@ -421,5 +404,6 @@ def render(page, user, role):
         settings_page(user)
     elif page == 'Admin \u00b7 Log':
         log_page()
-    elif page == 'Admin \u00b7 Failed UPI':
-        failed_upi_page(user)
+    elif page == 'Admin \u00b7 WhatsApp':
+        from .upi import whatsapp_link
+        whatsapp_link.render(user, role)
