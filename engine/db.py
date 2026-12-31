@@ -183,6 +183,8 @@ def conn():
         return _PgConn()
     c = sqlite3.connect(DB_PATH, timeout=30)
     c.row_factory = sqlite3.Row
+    # UPI tables are named upi.<table>: on PostgreSQL that is a schema, here a second file next to this one
+    c.execute('ATTACH DATABASE ? AS upi', (os.path.join(os.path.dirname(DB_PATH), 'upi.db'),))
     return c
 
 _ready = False
