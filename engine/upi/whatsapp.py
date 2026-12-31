@@ -200,23 +200,35 @@ def start_download(day_from: str, day_to: str, user: str) -> str:
     return _start('download', user, _download, groups, day_from, day_to, user)
 
 
-_PICK_CHAT = """name => {
-  const pane = document.querySelector('#pane-side') || document.querySelector('[aria-label="Chat list"]');
-  const span = pane && [...pane.querySelectorAll('span[title]')].find(s => s.getAttribute('title') === name);
+_FIND_CHAT = """async ([name, scroll]) => {
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const pane = document.querySelector('#pane-side');
+  const find = () => [...document.querySelectorAll('#pane-side span[title], [aria-label="Chat list"] span[title], [aria-label="Search results."] span[title]')]
+    .find(s => (s.getAttribute('title') || '').trim() === name);
+  let span = find();
+  if (!span && scroll && pane) {                       // walk down the chat list until the group shows
+    pane.scrollTop = 0; await sleep(600);
+    for (let i = 0; i < 120 && !(span = find()); i++) {
+      if (pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2) break;
+      pane.scrollTop += pane.clientHeight * 0.7; await sleep(450);
+    }
+  }
   if (!span) return false;
-  const row = span.closest('[role="listitem"], [role="row"], [tabindex]') || span;
-  for (const t of ['mousedown', 'mouseup', 'click']) row.dispatchEvent(new MouseEvent(t, {bubbles: true, cancelable: true, view: window}));
+  span.scrollIntoView({block: 'center'}); await sleep(400);
+  for (const t of ['mousedown', 'mouseup', 'click'])
+    span.dispatchEvent(new MouseEvent(t, {bubbles: true, cancelable: true, view: window}));
   return true;
 }"""
+_IS_OPEN = "name => (document.querySelector('#main header')?.innerText || '').trim().startsWith(name)"
 
 
 def _close_popups(page) -> None:
     """After linking, WhatsApp may show a pop-up (notifications, what's new) over the page: close it."""
-    for _ in range(3):
+    for _ in range(2):
         page.keyboard.press('Escape')
-        time.sleep(0.5)
+        time.sleep(0.4)
     for label in ('OK', 'Continue', 'Not now', 'Close', 'Got it'):
-        b = page.locator(f'[role="dialog"] button:has-text("{label}"), div[data-animate-modal-popup] button:has-text("{label}")').first
+        b = page.locator(f'[role="dialog"] button:has-text("{label}")').first
         if b.count():
             try:
                 b.click(timeout=3000)
@@ -225,20 +237,45 @@ def _close_popups(page) -> None:
                 pass
 
 
-def _open_group(page, name: str) -> None:
-    """Open the group from the chat list (searching for it first if it is not in view). Works even when a pop-up
-    covers the page: the clicks are sent to the chat row itself."""
+def _opened(page, name: str, seconds: int) -> bool:
+    try:
+        page.wait_for_function(_IS_OPEN, arg=name, timeout=seconds * 1000)
+        return True
+    except Exception:
+        return False
+
+
+def _real_click(page, name: str) -> None:
+    try:
+        page.locator(f'#pane-side span[title="{name}"], [aria-label="Chat list"] span[title="{name}"]').first.click(
+            timeout=5000, force=True)
+    except Exception:
+        pass
+
+
+def _open_group(page, name: str) -> str:
+    """Open the group. Three ways, each checked by the group's name appearing in the chat header:
+    1. find it in the chat list (scrolling down if needed) and click it; 2. a real mouse click on it;
+    3. type the name into the search box key by key and click the result. Returns the way that worked."""
     _close_popups(page)
-    opened = page.evaluate(_PICK_CHAT, name)
-    if not opened:
-        box = page.locator(SEARCH).first
-        box.fill(name, timeout=15000, force=True)
-        time.sleep(2.5)
-        opened = page.evaluate(_PICK_CHAT, name)
-    if not opened:
-        raise UpiError(f'The group "{name}" was not found. Check the group name, and that the linked number is in the group.')
-    page.wait_for_function("name => (document.querySelector('#main header')?.innerText || '').startsWith(name)",
-                           arg=name, timeout=20000)
+    if page.evaluate(_FIND_CHAT, [name, True]) and _opened(page, name, 8):
+        return 'chat list'
+    _real_click(page, name)
+    if _opened(page, name, 6):
+        return 'mouse click'
+    page.evaluate("""() => { const i = document.querySelector('input[aria-label="Search or start a new chat"],'
+                  + ' div[contenteditable="true"][aria-label="Search or start a new chat"]'); if (i) { i.focus(); i.click(); } }""")
+    time.sleep(0.5)
+    page.keyboard.press('Control+A')
+    page.keyboard.type(name, delay=60)
+    time.sleep(3)
+    if page.evaluate(_FIND_CHAT, [name, False]) and _opened(page, name, 8):
+        return 'search'
+    _real_click(page, name)
+    if _opened(page, name, 8):
+        return 'search + click'
+    raise UpiError(f'The group "{name}" could not be opened. Check the group name in WhatsApp link (exactly as in WhatsApp), '
+                   'and that the linked number is still in the group.')
 
 
 def _debug_picture(page) -> str:
@@ -279,10 +316,12 @@ def _download(groups: list, day_from: str, day_to: str, user: str) -> dict:
                 _say(f'Opening the group "{g}"…')
                 try:
                     _wait_sync(page)               # a newly linked device first copies the history
-                    _open_group(page, g)
+                    how = _open_group(page, g)
+                    _say(f'Group "{g}" opened ({how}). Checking the history is complete…')
                     _wait_sync(page)               # the group's own "Syncing older messages" shows once it is open
                     page.wait_for_selector('#main div[role="row"]', timeout=30000)
                 except UpiError:
+                    _debug_picture(page)
                     raise
                 except Exception as e:
                     pic = _debug_picture(page)
