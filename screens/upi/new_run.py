@@ -47,7 +47,9 @@ def render(user, role, go):
     refs = upi.latest_refs()
     ready_refs = all(refs.get(f'due_{p}') for p in upi.PRODUCTS) and refs['lms']
     shots_n = len(upi.run_screenshots(run))
-    reached = 1 + bool(ready_refs) + bool(shots_n) + bool(run.get('rows')) + bool(run.get('rows') and not (run['summary'] or {}).get('Exceptions'))
+    done = [True, bool(ready_refs), bool(shots_n), bool(run.get('rows')),
+            bool(run.get('rows') and not (run['summary'] or {}).get('Exceptions'))]
+    reached = next((i for i, d in enumerate(done) if not d), len(done))     # steps are ticked only in order
     ui.progress_line(upi.run_label(run), STEPS, reached)
     _bank_box(run, user, role)
     _whatsapp_box(run, user, role, shots_n)
@@ -202,6 +204,9 @@ def _whatsapp_box(run, user, role, shots_n):
             except upi.UpiError as e:
                 st.error(str(e))
         _job_progress('download')
+        last = upi.whatsapp.last_job('download')
+        if last and not upi.whatsapp.busy():
+            st.caption(f"Last download: {when(last['finished_at'] or last['at'])} by {who(last['by_user'])} · {last['text']}")
         with st.expander('WhatsApp not working? Upload the group\'s chat export (ZIP)'):
             st.caption('In WhatsApp on the phone: open the group → ⋮ → More → Export chat → Include media. Upload the ZIP here.')
             z = st.file_uploader('Chat ZIP', type=['zip'], key=f"upi_zip_{st.session_state.get('upi_zip_n', 0)}", label_visibility='collapsed')

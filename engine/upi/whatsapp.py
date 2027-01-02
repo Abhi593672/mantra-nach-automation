@@ -13,6 +13,7 @@ profile). Tasks run in a background thread; screens read state() to show progres
 
 from __future__ import annotations
 
+import ast
 import base64
 import hashlib
 import json
@@ -50,6 +51,26 @@ def state() -> dict:
 
 def busy() -> bool:
     return _busy.locked()
+
+
+def last_job(kind: str) -> dict | None:
+    """The newest finished WhatsApp task of one kind, with its result in words (for the screens)."""
+    init()
+    r = db.one("SELECT * FROM upi.wa_jobs WHERE kind=? AND status<>'running' ORDER BY at DESC, id DESC LIMIT 1", (kind,))
+    if not r:
+        return None
+    text = r.get('detail') or ''
+    if r['status'] == 'done' and kind == 'download':
+        try:
+            got = ast.literal_eval(text)
+            saved = db.one('SELECT COUNT(*) AS n FROM upi.wa_images')['n']
+            text = (f"{got.get('messages', 0)} messages read, {got.get('new_screenshots', 0)} new screenshots "
+                    f"({saved} screenshots saved in all)")
+        except (ValueError, SyntaxError):
+            pass
+    elif r['status'] == 'failed':
+        text = 'Failed: ' + (text if not text.split(':')[0].endswith('Error') else 'WhatsApp could not be opened. Try again.')
+    return {**r, 'text': text}
 
 
 def linked_info() -> dict:
