@@ -1,5 +1,5 @@
 """Bank master: every credit of every uploaded bank statement, once, with its status and the run that handled it."""
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import pandas as pd
 import streamlit as st
@@ -26,27 +26,31 @@ def banner():
 def render(user, role, go):
     c, text = banner()
     ui.banner(text, 'warn' if c['old'] else 'none')
-    if not c['total']:
-        return
+    if c['total']:
+        table(role, 'upi_bank')
+
+
+def table(role, key, run_id=''):
+    """The bank master as a table with filters and an Excel download (the Bank master page, and New reconciliation)."""
     f1, f2, f3, f4 = st.columns([3, 2, 2, 3], vertical_alignment='bottom')
-    pick = f1.multiselect('Status', STATUSES, key='upi_bank_st', placeholder='All statuses')
-    d1 = f2.date_input('From', value=datetime.now() - timedelta(days=30), format='DD-MM-YYYY', key='upi_bank_from')
-    d2 = f3.date_input('To', value=datetime.now(), format='DD-MM-YYYY', key='upi_bank_to')
-    q = f4.text_input('Search', key='upi_bank_q', placeholder='UTR, LAN, UPI ID or run ID')
+    pick = f1.multiselect('Status', STATUSES, key=f'{key}_st', placeholder='All statuses')
+    d1 = f2.date_input('From', value=None, format='DD-MM-YYYY', key=f'{key}_from')
+    d2 = f3.date_input('To', value=None, format='DD-MM-YYYY', key=f'{key}_to')
+    q = f4.text_input('Search', key=f'{key}_q', value=run_id, placeholder='UTR, LAN, UPI ID or run ID')
     rows = upi.master.rows_for_screen(pick, d1.strftime('%Y-%m-%d') if d1 else '', d2.strftime('%Y-%m-%d') if d2 else '', q)
     total = sum(float(r['amount'] or 0) for r in rows)
     a, b = st.columns([3, 1], vertical_alignment='center')
     a.caption(f'{len(rows):,} credits shown · {inr(total)}')
     if rows and can(role, 'upi.files.download'):
         b.download_button('Download Excel', upi.master.excel(rows), f"Bank_master_{datetime.now():%d-%m-%Y}.xlsx", width='stretch',
-                          key='upi_bank_dl', icon=':material/download:')
+                          key=f'{key}_dl', icon=':material/download:')
     if not rows:
         st.caption('No credit matches.')
         return
     df = pd.DataFrame([{'Date': dmy(r['date']), 'Time': r['time'], 'Bank': r['bank'], 'Amount': inr(r['amount']), 'UTR': r['utr'],
-                        'Status': r['status'], 'LAN': r['lan'], 'Run': r['run_id'], 'Runs': r['runs'] or 0, 'Note': r['note'],
-                        'Payer UPI ID': r['vpa']} for r in rows[:5000]])
-    st.dataframe(df, hide_index=True, width='stretch', height=520)
+                        'Kind': r['kind'], 'Status': r['status'], 'LAN': r['lan'], 'Run': r['run_id'], 'Note': r['note'],
+                        'Payer UPI ID': r['vpa'], 'Bank remark': r['remark']} for r in rows[:5000]])
+    st.dataframe(df, hide_index=True, width='stretch', height=420)
     if len(rows) > 5000:
         st.caption('Only the first 5,000 are shown. Narrow the dates, or download the Excel for all of them.')
     with st.expander('Statements uploaded'):

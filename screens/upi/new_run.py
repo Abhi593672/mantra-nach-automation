@@ -32,6 +32,9 @@ def render(user, role, go):
     _reference_box()
     c, text = bank_screen.banner()
     ui.banner(text, 'warn' if c['old'] else 'none')
+    if c['total']:
+        with st.expander(f"See the bank master ({c['total']:,} credits) and download it"):
+            bank_screen.table(role, 'upi_nr_bank')
     drafts = upi.drafts()
     if not drafts:
         _start_box(user, role, c)
@@ -207,6 +210,9 @@ def _whatsapp_box(run, user, role, shots_n):
         last = upi.whatsapp.last_job('download')
         if last and not upi.whatsapp.busy():
             st.caption(f"Last download: {when(last['finished_at'] or last['at'])} by {who(last['by_user'])} · {last['text']}")
+        if shots_n:
+            with st.expander(f'See the {shots_n} screenshots: what OCR read, the LAN sent, and (after Match) the bank credit'):
+                shot_gallery(run, 'wa')
         with st.expander('WhatsApp not working? Upload the group\'s chat export (ZIP)'):
             st.caption('In WhatsApp on the phone: open the group → ⋮ → More → Export chat → Include media. Upload the ZIP here.')
             z = st.file_uploader('Chat ZIP', type=['zip'], key=f"upi_zip_{st.session_state.get('upi_zip_n', 0)}", label_visibility='collapsed')
@@ -338,15 +344,85 @@ def _fix(run, part, user):
 
 
 def _shots(run):
-    shots = run.get('shots') or []
+    shot_gallery(run, 'rv')
+
+
+SHOW = ['All', 'Matched to a bank credit', 'Not matched', 'Sent twice']
+
+
+def shot_gallery(run, key):
+    """Every screenshot of the run's period: the picture, what OCR read, the LAN the agent sent, and after Match the bank
+    credit it belongs to, its result and its LAN (checked against the Due Report)."""
+    matched = bool(run.get('rows'))
+    shots = run.get('shots') if matched else upi.run_screenshots(run)
     if not shots:
-        st.caption('No screenshots in this period. Download the WhatsApp payments, then match again.')
+        st.caption('No screenshots yet. Download the WhatsApp payments first.')
         return
-    df = pd.DataFrame([{'Sent at': s.get('ts', ''), 'Sent by': s.get('sender', ''),
-                        'UTR': (s.get('ocr') or {}).get('utr') or ('cut off' if (s.get('ocr') or {}).get('utr_cut') else ''),
-                        'Amount': inr((s.get('ocr') or {}).get('amount')), 'What happened': s.get('state', ''),
-                        'Bank row': s.get('credit', '')} for s in shots])
-    searchable_table(df, key='upi_shots_q', placeholder='Search screenshots')
+    rows = {r['n']: r for r in run.get('rows') or []}
+    c1, c2 = st.columns([3, 2], vertical_alignment='bottom')
+    show = c1.segmented_control('Show', SHOW if matched else ['All', 'Sent twice'], default='All', key=f'upi_sg_{key}_show') or 'All'
+    q = c2.text_input('Search', key=f'upi_sg_{key}_q', placeholder='UTR, amount, LAN or name')
+    dup = {}
+    if not matched:                         # before Match: the same picture posted again is found by its fingerprint
+        seen = {}
+        for s in shots:
+            if s.get('sha256') in seen:
+                dup[s['img_id']] = seen[s['sha256']]
+            seen.setdefault(s.get('sha256'), s['img_id'])
+
+    def state(s):
+        return s.get('state') or ('Same screenshot sent again' if s['img_id'] in dup else 'Not matched yet (click Match)')
+
+    def keep(s):
+        st_ = state(s)
+        if show == 'Matched to a bank credit' and not s.get('credit'):
+            return False
+        if show == 'Not matched' and (s.get('credit') or st_ == 'Same screenshot sent again'):
+            return False
+        if show == 'Sent twice' and st_ != 'Same screenshot sent again':
+            return False
+        if q:
+            r = rows.get(s.get('credit')) or {}
+            o = s.get('ocr') or {}
+            hay = ' '.join(str(x) for x in (o.get('utr'), o.get('amount'), s.get('caption'), s.get('sender'), r.get('lan'),
+                                            r.get('customer'), r.get('utr'))).lower()
+            return q.lower() in hay
+        return True
+    part = [s for s in shots if keep(s)]
+    st.caption(f'{len(part)} of {len(shots)} screenshots')
+    per = 9
+    pages = max(1, -(-len(part) // per))
+    page = st.number_input('Page', 1, pages, 1, key=f'upi_sg_{key}_pg') if pages > 1 else 1
+    for i in range(0, per, 3):
+        cols = st.columns(3)
+        for col, s in zip(cols, part[(page - 1) * per + i:(page - 1) * per + i + 3], strict=False):
+            with col, st.container(border=True):
+                _shot_card(s, rows.get(s.get('credit')), state(s))
+
+
+def _shot_card(s, r, state):
+    o = s.get('ocr') or {}
+    data = upi.images.load(s['img_id'])
+    try:
+        if not data:
+            raise ValueError
+        st.image(data, width='stretch')
+    except Exception:
+        st.caption('Picture no longer kept.' if not data else 'Picture cannot be shown.')
+    utr = o.get('utr') or ('cut off' if o.get('utr_cut') else 'not read')
+    lans = sorted(set(upi.LAN_RE.findall(((s.get('caption') or '') + ' ' + (o.get('text') or '')).upper())))
+    lines = [f"**OCR read:** UTR {utr} · {inr(o.get('amount'))} · {o.get('date') or '?'} {o.get('time') or ''}",
+             f"**Paid to Mantra:** {'yes' if o.get('payee_ok') else 'no'} · **Successful:** {'yes' if o.get('success') else 'no'}",
+             f"**Posted:** {s.get('ts', '')} by {s.get('sender', '')}",
+             f"**LAN with the screenshot:** {', '.join(lans) if lans else 'none'}"]
+    if r:
+        lines += [f"**Bank credit:** row {r['n']} · {dmy(r['date'])} {r['time']} · {inr(r['amount'])} · UTR {r['utr']}",
+                  f"**Result:** {r['status']}" + (f" · **LAN {r['lan']}**" if r.get('lan') else ''),
+                  f"**Due Report:** {r['customer'] or '—'}" + (f" ({r['product']})" if r.get('product') else ''),
+                  f"**Why:** {r.get('how') or r.get('note') or ''}"]
+    else:
+        lines.append(f"**Result:** {state}")
+    st.markdown('  \n'.join(ui.esc(x).replace('**', '**') for x in lines))
 
 
 # ------------------------------------------------------------------ send / delete

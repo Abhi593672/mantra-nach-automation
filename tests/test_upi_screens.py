@@ -158,9 +158,18 @@ def test_buttons_match_approve_and_send_back(tmp_path, monkeypatch):
         at.session_state.page = pid
         return at.run()
 
+    from engine.upi import whatsapp
+    from tests.test_upi_runs import screenshot
+    whatsapp.save_messages([{'id': 'w1', 'ts': '2026-11-24 12:00', 'sender': 'Agent', 'text': 'MCL19990000000033 ANIL',
+                             'images': [{'bytes': screenshot('501000000005', 2232)}]}], 'Automation', 'ops@m.in', 'test')
     at = page('Operations', 'ops@m.in', 'UPI · New Run')
+    text = ' '.join(str(m.value) for m in at.markdown)
+    assert 'OCR read:' in text and 'MCL19990000000033' in text      # the screenshot viewer, before Match
+    assert any('See the bank master' in e.label for e in at.expander) and at.dataframe
     next(b for b in at.button if b.label == 'Match').click().run()
     assert not at.exception and upi.get_run(rid)['summary']['Already in LMS'] == 1
+    at = page('Operations', 'ops@m.in', 'UPI · New Run')
+    assert 'Bank credit:' in ' '.join(str(m.value) for m in at.markdown)   # after Match: its bank credit and LAN
     at = page('Operations', 'ops@m.in', 'UPI · New Run')
     next(c for c in at.checkbox if c.label.startswith('I have checked')).check().run()
     next(b for b in at.button if b.label == 'Send for approval').click().run()
