@@ -38,14 +38,17 @@ def _send(to, subject, title, lines, by, rid, kind):
     mail.send(to, subject, mail.page(title, lines, 'Open the portal'), by, rid, kind=kind)
 
 
-def bank_uploaded(rid: str, by: str) -> None:
-    from .runs import get_run
-    run = get_run(rid)
+def bank_uploaded(got: dict, file: str, by: str) -> None:
+    """A statement was added to the bank master: Operations can start a run."""
+    if not got.get('new_upi'):
+        return
     makers = [u for u in access.usernames_with('upi.run.create') if u != by]
-    _send(mail.emails_of(usernames=makers), f'Bank statement ready: {_label(run)}', 'A bank statement is ready for UPI matching', [
-        f'<b>{escape(_who(by))}</b> uploaded the bank statement for <b>{escape(_label(run))}</b> ({rid}).',
-        'Open <b>UPI reconciliation → New reconciliation</b>, download the WhatsApp payments and match.',
-    ], by, rid, 'upi.bank')
+    period = f"{got['first'][8:10]}-{got['first'][5:7]}-{got['first'][:4]} to {got['last'][8:10]}-{got['last'][5:7]}-{got['last'][:4]}"
+    _send(mail.emails_of(usernames=makers), f"Bank statement added: {got['new_upi']} new UPI credits", 'New bank credits are ready for UPI matching', [
+        f'<b>{escape(_who(by))}</b> uploaded <b>{escape(file)}</b> ({period}): <b>{got["new_upi"]}</b> new UPI credits '
+        f'were added to the bank master ({got["already"]} were already there).',
+        'Open <b>UPI reconciliation → New reconciliation</b>, download the WhatsApp payments and start the reconciliation.',
+    ], by, '', 'upi.bank')
 
 
 def waiting(run: dict, maker: str) -> None:

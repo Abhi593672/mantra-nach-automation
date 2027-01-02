@@ -1,5 +1,6 @@
-"""New reconciliation: Accounts uploads the bank statement (a draft starts); Operations keeps the Due Reports and LMS
-report up to date, downloads the WhatsApp payments, matches, fixes the exceptions and sends the result for approval."""
+"""New reconciliation: bank statements are added to the bank master (daily); Operations starts a run, which takes every
+open credit (new ones and exceptions carried forward), keeps the Due Reports and LMS report up to date, downloads the
+WhatsApp payments, matches, fixes the exceptions and sends the run for approval. One draft run at a time."""
 import time
 from datetime import datetime, timedelta
 
@@ -8,29 +9,32 @@ import streamlit as st
 
 import ui
 from engine import upi
+from engine.upi import period_text
 
+from . import bank as bank_screen
 from .common import act, can, dmy, inr, save_upload, searchable_table, summary_cards, when, who
 
-STEPS = ['Bank statement', 'Due Reports + LMS', 'WhatsApp payments', 'Match', 'Fix exceptions', 'Send for approval']
+STEPS = ['Bank credits', 'Due Reports + LMS', 'WhatsApp payments', 'Match', 'Fix exceptions', 'Send for approval']
 
 
 def top_action(user, role):
-    """Top right: Upload bank statement (Accounts) and Upload Due Report / LMS (Operations)."""
+    """Top right: Upload bank statement (to the bank master) and Upload Due Report / LMS."""
     a, b = st.columns(2)
     if can(role, 'upi.inputs') and a.button('Due Report / LMS', key='upi_ref_btn', width='stretch', icon=':material/upload_file:'):
         _ref_dialog(user)
     if can(role, 'upi.bank') and b.button('Bank statement', key='upi_bank_btn', type='primary', width='stretch', icon=':material/upload:'):
-        _bank_dialog(user, '')
+        _bank_dialog(user)
 
 
 def render(user, role, go):
     for kind, text in st.session_state.pop('upi_msgs', []):
         ui.banner(ui.esc(text), kind)
     _reference_box()
+    c, text = bank_screen.banner()
+    ui.banner(text, 'warn' if c['old'] else 'none')
     drafts = upi.drafts()
     if not drafts:
-        ui.hint('No draft yet. <b>Accounts</b> starts one with <b>Bank statement</b> (top right): upload the ICICI (and AU) '
-                'statement exactly as downloaded.')
+        _start_box(user, role, c)
         return
     ids = [d['id'] for d in drafts]
     cur = st.session_state.get('upi_run')
@@ -118,23 +122,45 @@ def _ref_dialog(user):
 
 
 # ------------------------------------------------------------------ bank statement
+def _start_box(user, role, c):
+    with st.container(border=True):
+        st.markdown('**Start a reconciliation**')
+        if not c['open']:
+            st.caption('No open credits. Upload the latest bank statement (top right): its new credits are added to the bank master.')
+            return
+        st.caption(f"The run takes every open credit of the bank master: {c['open']:,} now"
+                   + (f", {c['carried']:,} of them exceptions carried forward from earlier runs" if c['carried'] else '')
+                   + '. Each run gets its own ID. Only one run can be a draft at a time.')
+        if can(role, 'upi.run.create'):
+            if st.button(f"Start reconciliation ({c['open']:,} open credits)", type='primary', key='upi_start'):
+                act('Starting the run', lambda: _start(user))
+        else:
+            st.caption('Operations starts the run.')
+
+
+def _start(user):
+    rid = upi.start_run(user)
+    st.session_state.upi_run = rid
+    return f'Run {rid} started: {upi.run_label(upi.get_run(rid))}.'
+
+
 @st.dialog('Upload a bank statement', width='large')
-def _bank_dialog(user, rid):
-    ui.hint('Upload the statement exactly as downloaded from the bank. Only credits are read; UPI credits are matched, '
-            'the others (YESF, NACH, PayU, login fees) are listed.')
+def _bank_dialog(user):
+    ui.hint('Upload the statement exactly as downloaded from the bank. Its credits are added to the <b>bank master</b>; '
+            'credits already there (an overlapping file) are skipped, so nothing is counted twice. UPI credits are matched, '
+            'the others (YESF, NACH, PayU, login fees) are listed only.')
     n = st.session_state.get('upi_bank_n', 0)
     bank = st.radio('Bank account', upi.BANKS, horizontal=True, key=f'upi_bank_k_{n}')
     f = st.file_uploader('Statement', type=['xlsx', 'xls', 'xlsb', 'csv'], key=f'upi_bank_f_{n}', label_visibility='collapsed')
-    if not st.button('Upload and read' if not rid else 'Add to this result', type='primary', disabled=f is None, width='stretch'):
+    if not st.button('Upload and add to the bank master', type='primary', disabled=f is None, width='stretch'):
         return
     with ui.Working(f'Reading the {bank} statement') as w:
         try:
-            new = upi.upload_bank(save_upload(f), f.name, bank, user, rid=rid)
-            run = upi.get_run(new)
-            text = f'{f.name}: {upi.run_label(run)} ({new}). Operations has been told it can start.'
+            got = upi.upload_bank(save_upload(f), f.name, bank, user)
+            text = (f"{f.name}: {got['in_file']:,} credits in the file ({dmy(got['first'])} to {dmy(got['last'])}) → "
+                    f"{got['new']:,} new added to the bank master ({got['new_upi']:,} UPI), {got['already']:,} were already there.")
             w.done(text, toast=False)
             st.session_state.upi_msgs = [('good', text)]
-            st.session_state.upi_run = new
         except upi.UpiError as e:
             w.failed('Not uploaded')
             st.session_state.upi_msgs = [('bad', str(e))]
@@ -144,12 +170,15 @@ def _bank_dialog(user, rid):
 
 def _bank_box(run, user, role):
     with st.container(border=True):
-        st.markdown('**1 · Bank statement**')
+        sm = run.get('summary') or {}
+        st.markdown(f"**1 · Bank credits · run {run['id']}**")
+        n, carried = sm.get('Credits in this run', len(run.get('ckeys') or [])), sm.get('Carried forward', 0)
+        st.caption(f"{n:,} credits from the bank master ({period_text(run)})" + (f", {carried:,} carried forward from earlier runs" if carried else '')
+                   + (f", {sm['Old exceptions']:,} exception(s) older than {upi.OLD_DAYS} days" if sm.get('Old exceptions') else '')
+                   + '. Statements uploaded after this run started go to the next run.')
         for f in upi.bank_files(run['id']):
             st.markdown(f"{ui.esc(f['bank'])} · {ui.esc(f['file'])} · {dmy(f['period_from'])} to {dmy(f['period_to'])} · "
-                        f"{f['n_rows']:,} credits, {f['n_upi']:,} UPI · uploaded by {ui.esc(who(f['by_user']))} {when(f['at'])}")
-        if can(role, 'upi.bank') and st.button('Add another statement (e.g. AU)', key='upi_add_bank'):
-            _bank_dialog(user, run['id'])
+                        f"uploaded by {ui.esc(who(f['by_user']))} {when(f['at'])}")
 
 
 # ------------------------------------------------------------------ WhatsApp payments
@@ -320,7 +349,7 @@ def _send_box(run, user, role):
         st.markdown('**5 · Send for approval**')
         if sm.get('Exceptions'):
             st.caption(f"{sm['Exceptions']} exception(s) are still open. They go into the Exception File and are not uploaded; "
-                       'they come back in a later result if their screenshot or LMS entry arrives.')
+                       'after approval they go back to the bank master as open and come into the next run automatically.')
         ok = st.checkbox('I have checked the exceptions and the LANs chosen by hand.', key='upi_send_ok_' + run['id'])
         label = 'Send for approval' if upi.approval_on() else 'Create the files'
         if st.button(label, type='primary', disabled=not ok, key='upi_send'):

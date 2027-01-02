@@ -1,0 +1,181 @@
+"""Bank master: every credit of every uploaded bank statement, once.
+
+Operations uploads the statement every day (and may upload overlapping files); each credit is kept once, keyed by its
+UTR (other credits: bank + date + reference + amount + remark). A run takes every credit that is still Open; while the
+run is open its credits belong to it. When the run is approved each credit gets its outcome: Uploaded to AllCloud,
+Already in LMS, Left out, or back to Open (an exception carries forward to the next run). A rejected or deleted run
+gives its credits back as Open.
+"""
+
+from __future__ import annotations
+
+import io
+from datetime import datetime
+
+from openpyxl import Workbook
+
+from .. import db
+from ..nach.excel import style
+from .readers import read_bank
+from .rules import MATCHED_KINDS, OLD_DAYS, Credit, Status
+from .store import init
+
+COLS = ('ckey', 'bank', 'date', 'time', 'amount', 'remark', 'ref', 'kind', 'utr', 'vpa', 'payer', 'last4', 'ops_lan')
+
+
+def ckey(c: dict) -> str:
+    """One credit's key: its UTR for UPI credits, else bank + date + reference + amount + remark."""
+    if c.get('kind') in MATCHED_KINDS and c.get('utr'):
+        return 'UTR:' + c['utr']
+    return f"{c['bank']}|{c['date']}|{c.get('ref') or ''}|{c['amount']:.2f}|{(c.get('remark') or '')[:60]}"
+
+
+def add_statement(path: str, bank: str, file_id: str, user: str) -> dict:
+    """Add a statement's credits to the master; credits already there are skipped. Returns the counts."""
+    init()
+    credits = read_bank(path, bank)
+    have = {r['ckey'] for r in db.rows('SELECT ckey FROM upi.credits')}
+    new = []
+    for c in credits:
+        k = ckey(c)
+        if k in have:
+            continue
+        have.add(k)
+        new.append((k, c))
+    with db.conn() as cx:
+        for k, c in new:
+            status = Credit.OPEN if c['kind'] in MATCHED_KINDS else Credit.NOT_UPI
+            cx.execute('INSERT INTO upi.credits(ckey, bank, date, time, amount, remark, ref, kind, utr, vpa, payer, last4, ops_lan, '
+                       'file_id, added_by, added_at, status, run_id, runs, result, lan, note, updated_at) '
+                       'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                       (k, c['bank'], c['date'], c['time'], c['amount'], c['remark'], c['ref'], c['kind'], c['utr'], c['vpa'],
+                        c['payer'], c['last4'], c['ops_lan'], file_id, user, db.now(), status, '', 0, '', '', '', db.now()))
+    days = sorted(c['date'] for c in credits)
+    return {'in_file': len(credits), 'new': len(new), 'already': len(credits) - len(new),
+            'new_upi': sum(1 for _, c in new if c['kind'] in MATCHED_KINDS), 'first': days[0], 'last': days[-1]}
+
+
+def _as_credit(r: dict) -> dict:
+    return {k: r[k] for k in COLS if k != 'ckey'} | {'ckey': r['ckey'], 'amount': float(r['amount'] or 0)}
+
+
+def open_credits() -> list:
+    init()
+    return db.rows("SELECT * FROM upi.credits WHERE status=? ORDER BY date, time, ckey", (Credit.OPEN,))
+
+
+def counts() -> dict:
+    """For the banners: how many credits, how many open, carried forward and old."""
+    init()
+    today = datetime.now().date()
+    rows = db.rows('SELECT status, date, runs FROM upi.credits')
+    open_ = [r for r in rows if r['status'] == Credit.OPEN]
+    last = max((r['date'] for r in rows), default='')
+
+    def age(d):
+        try:
+            return (today - datetime.strptime(d, '%Y-%m-%d').date()).days
+        except ValueError:
+            return 0
+    return {'total': len(rows), 'last_date': last, 'open': len(open_),
+            'carried': sum(1 for r in open_ if (r['runs'] or 0) > 0), 'old': sum(1 for r in open_ if age(r['date']) > OLD_DAYS)}
+
+
+def take(run_id: str) -> list:
+    """Give every Open credit to a new run, with the non-UPI credits not listed in a run yet (they are only listed)."""
+    rows = open_credits()
+    listed = db.rows("SELECT * FROM upi.credits WHERE status=? AND COALESCE(run_id,'')='' ORDER BY date, time, ckey", (Credit.NOT_UPI,))
+    with db.conn() as cx:
+        for r in rows:
+            cx.execute('UPDATE upi.credits SET status=?, run_id=?, runs=?, updated_at=? WHERE ckey=? AND status=?',
+                       (Credit.IN_RUN, run_id, (r['runs'] or 0) + 1, db.now(), r['ckey'], Credit.OPEN))
+        for r in listed:
+            cx.execute('UPDATE upi.credits SET run_id=?, runs=1, updated_at=? WHERE ckey=?', (run_id, db.now(), r['ckey']))
+    return sorted(rows + listed, key=lambda r: (r['date'] or '', r['time'] or '', r['ckey']))
+
+
+def of_run(keys: list) -> list:
+    """The run's credits, in the order they were taken, numbered 1, 2, ... for the screens and files."""
+    if not keys:
+        return []
+    found = {}
+    for i in range(0, len(keys), 500):
+        part = keys[i:i + 500]
+        for r in db.rows(f"SELECT * FROM upi.credits WHERE ckey IN ({','.join('?' * len(part))})", tuple(part)):
+            found[r['ckey']] = r
+    out = []
+    for k in keys:
+        if k in found:
+            c = _as_credit(found[k])
+            c['n'] = len(out) + 1
+            c['carried'] = (found[k]['runs'] or 0) > 1
+            out.append(c)
+    return out
+
+
+OUTCOME = {Status.READY: Credit.UPLOADED, Status.UPLOADED: Credit.UPLOADED, Status.IN_LMS: Credit.IN_LMS,
+           Status.LEFT_OUT: Credit.LEFT_OUT}
+
+
+def settle(run_id: str, rows: list) -> None:
+    """After approval: each credit gets its outcome; exceptions (and anything not decided) go back to Open."""
+    with db.conn() as cx:
+        for r in rows:
+            k = r.get('ckey')
+            if not k or r['status'] == Status.NOT_UPI:
+                continue
+            st = OUTCOME.get(r['status'], Credit.OPEN)
+            cx.execute('UPDATE upi.credits SET status=?, run_id=?, result=?, lan=?, note=?, updated_at=? WHERE ckey=?',
+                       (st, run_id, r['status'], r.get('lan') or '', (r.get('note') or r.get('how') or '')[:300], db.now(), k))
+
+
+def release(run_id: str) -> None:
+    """A rejected or deleted run: its credits are Open again for the next run."""
+    db.execute('UPDATE upi.credits SET status=?, updated_at=? WHERE run_id=? AND status=?',
+               (Credit.OPEN, db.now(), run_id, Credit.IN_RUN))
+    db.execute("UPDATE upi.credits SET run_id='', runs=0, updated_at=? WHERE run_id=? AND status=?", (db.now(), run_id, Credit.NOT_UPI))
+
+
+def rows_for_screen(status: list | None = None, date_from: str = '', date_to: str = '', text: str = '') -> list:
+    init()
+    sql, args = 'SELECT * FROM upi.credits WHERE 1=1', []
+    if status:
+        sql += f" AND status IN ({','.join('?' * len(status))})"
+        args += list(status)
+    if date_from:
+        sql += ' AND date >= ?'
+        args.append(date_from)
+    if date_to:
+        sql += ' AND date <= ?'
+        args.append(date_to)
+    rows = db.rows(sql + ' ORDER BY date DESC, time DESC, ckey', tuple(args))
+    t = (text or '').strip().lower()
+    if t:
+        rows = [r for r in rows if any(t in str(r.get(k) or '').lower() for k in ('utr', 'lan', 'vpa', 'remark', 'run_id', 'ref'))]
+    return rows
+
+
+HEAD = ['Bank', 'Credit date', 'Time', 'Amount', 'UTR', 'Payer UPI ID', 'Kind', 'Status', 'LAN', 'Last run', 'Runs', 'Note',
+        'Bank remark', 'Added on']
+
+
+def as_row(r: dict) -> list:
+    d = r['date'] or ''
+    return [r['bank'], f'{d[8:10]}-{d[5:7]}-{d[:4]}', r['time'], float(r['amount'] or 0), r['utr'], r['vpa'], r['kind'], r['status'],
+            r['lan'], r['run_id'], r['runs'] or 0, r['note'], r['remark'], (r['added_at'] or '')[:16]]
+
+
+def excel(rows: list) -> bytes:
+    """The master (or the filtered part of it) as an Excel file."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Bank master'
+    ws.append(HEAD)
+    for r in rows:
+        ws.append(as_row(r))
+    style(ws, text=True)
+    for row in ws.iter_rows(min_row=2):
+        row[3].number_format = '#,##0.00'
+    b = io.BytesIO()
+    wb.save(b)
+    return b.getvalue()

@@ -1,6 +1,8 @@
-"""A UPI result: Accounts uploads the bank statement (draft), Operations adds the Due Reports + LMS report and the
-WhatsApp payments, matches, fixes the exceptions and sends it for approval; a Checker approves, sends back or
-rejects; Operations downloads the AllCloud file, uploads it and marks the result as uploaded.
+"""A UPI run (result): bank statements are added to the bank master every day (master.py); Operations starts a run,
+which takes every credit that is still Open (new ones and exceptions carried forward), adds the Due Reports + LMS
+report and the WhatsApp payments, matches, fixes the exceptions and sends it for approval; a Checker approves, sends
+back or rejects; Operations downloads the AllCloud file, uploads it and marks the run as uploaded.
+Only one run can be a draft at a time; several runs a day are allowed. Each run has its own ID (UR-YYYYMMDD-NNN).
 """
 
 from __future__ import annotations
@@ -14,9 +16,9 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 
 from .. import db
-from . import agents, matching, notify, outputs, whatsapp
-from .readers import product_of_due, read_bank, read_due, read_lms
-from .rules import BANKS, PRODUCTS, STATUS_TEXT, RunStatus, Status, UpiError, approval_on
+from . import agents, master, matching, notify, outputs, whatsapp
+from .readers import product_of_due, read_due, read_lms
+from .rules import BANKS, OLD_DAYS, PRODUCTS, STATUS_TEXT, Credit, RunStatus, Status, UpiError, approval_on
 from .store import folder, init, next_id
 
 APPROVAL_OFF_USER = '(approval off)'
@@ -63,41 +65,57 @@ def _changed() -> None:
 
 
 # ---------------------------------------------------------------- inputs
-def upload_bank(path: str, original_name: str, bank: str, user: str, rid: str = '') -> str:
-    """Accounts: a bank statement. Starts a new draft result, or adds a second statement (e.g. AU) to draft `rid`."""
+def upload_bank(path: str, original_name: str, bank: str, user: str) -> dict:
+    """A bank statement (Operations or Accounts, daily). Its credits are added to the bank master; credits already
+    there (an overlapping file) are skipped. The same file twice is refused. Returns the counts."""
     init()
     if bank not in BANKS:
         raise UpiError('Choose the bank account (ICICI or AU).')
     fp = fingerprint(path)
-    same = db.one('SELECT b.run_id, r.status FROM upi.bank_files b JOIN upi.runs r ON r.id=b.run_id '
-                  "WHERE b.fingerprint=? AND r.status NOT IN ('DISCARDED','REJECTED')", (fp,))
+    same = db.one('SELECT file, by_user, at FROM upi.bank_files WHERE fingerprint=?', (fp,))
     if same:
-        raise UpiError(f"This same statement is already in result {same['run_id']} ({STATUS_TEXT.get(same['status'])}). "
-                       'No new result was made.')
-    credits = read_bank(path, bank)
-    days = sorted(c['date'] for c in credits)
-    if rid:
-        run = get_run(rid)
-        if not run or run['status'] != RunStatus.DRAFT:
-            raise UpiError('A statement can only be added to a draft result.')
-    else:
-        rid = next_id('UR', 'upi.runs')
-        db.execute('INSERT INTO upi.runs(id, at, by_user, status, maker, owner) VALUES(?,?,?,?,?,?)',
-                   (rid, db.now(), user, RunStatus.DRAFT, '', ''))
+        raise UpiError(f"This same statement was already uploaded ({same['file']}, {same['at'][:16]}). Nothing was added.")
     bid = next_id('BS', 'upi.bank_files')
-    stored = _store(path, os.path.join('runs', rid), f'{bank}_{os.path.basename(original_name)}')
-    n_upi = sum(1 for c in credits if c['kind'] == 'UPI')
+    stored = _store(path, 'statements', f'{bid}_{bank}_{os.path.basename(original_name)}')
+    got = master.add_statement(path, bank, bid, user)
     db.execute('INSERT INTO upi.bank_files(id, run_id, bank, file, stored, fingerprint, by_user, at, n_rows, n_upi, period_from, period_to) '
                'VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-               (bid, rid, bank, original_name, stored, fp, user, db.now(), len(credits), n_upi, days[0], days[-1]))
-    span = db.one('SELECT MIN(period_from) AS a, MAX(period_to) AS b FROM upi.bank_files WHERE run_id=?', (rid,))
-    db.execute('UPDATE upi.runs SET period_from=?, period_to=?, rows=NULL, summary=NULL, matched_at=NULL WHERE id=?',
-               (span['a'], span['b'], rid))
-    db.audit(user, rid, 'UPI bank statement uploaded',
-             f'{bank} · {original_name} · {_dmy(days[0])} to {_dmy(days[-1])} · {len(credits)} credits, {n_upi} UPI')
+               (bid, '', bank, original_name, stored, fp, user, db.now(), got['in_file'], got['new_upi'], got['first'], got['last']))
+    db.audit(user, '', 'UPI bank statement uploaded',
+             f"{bank} · {original_name} · {_dmy(got['first'])} to {_dmy(got['last'])} · {got['in_file']} credits in the file, "
+             f"{got['new']} new ({got['new_upi']} UPI), {got['already']} already in the bank master")
     _changed()
-    notify.safely(notify.bank_uploaded, rid, user)
+    notify.safely(notify.bank_uploaded, got, original_name, user)
+    return got
+
+
+def start_run(user: str) -> str:
+    """Operations: a new run with every Open credit of the bank master. Only one draft run at a time."""
+    init()
+    draft = db.one("SELECT id FROM upi.runs WHERE status=?", (RunStatus.DRAFT,))
+    if draft:
+        raise UpiError(f"Run {draft['id']} is still a draft. Send it for approval (or delete it) before starting a new run.")
+    if not master.open_credits():
+        raise UpiError('No open credits in the bank master. Upload the latest bank statement first.')
+    rid = next_id('UR', 'upi.runs')
+    db.execute('INSERT INTO upi.runs(id, at, by_user, status, maker, owner) VALUES(?,?,?,?,?,?)',
+               (rid, db.now(), user, RunStatus.DRAFT, user, user))
+    taken = master.take(rid)
+    keys = [r['ckey'] for r in taken]
+    days = sorted(r['date'] for r in taken)
+    carried = sum(1 for r in taken if (r['runs'] or 0) > 0 and r['status'] == Credit.OPEN)
+    sm = {'Credits in this run': len(keys), 'Carried forward': carried}
+    db.execute('UPDATE upi.runs SET ckeys=?, period_from=?, period_to=?, summary=? WHERE id=?',
+               (json.dumps(keys), days[0], days[-1], json.dumps(sm), rid))
+    db.audit(user, rid, 'UPI run started', f'{len(keys)} open credits ({carried} carried forward) · {_dmy(days[0])} to {_dmy(days[-1])}')
+    _changed()
     return rid
+
+
+def statements() -> list:
+    """Every uploaded bank statement, newest first."""
+    init()
+    return db.rows('SELECT * FROM upi.bank_files ORDER BY at DESC, id DESC')
 
 
 def upload_ref(path: str, original_name: str, kind: str, user: str, product: str = '') -> str:
@@ -164,7 +182,9 @@ def _memory() -> dict:
 
 
 def bank_files(rid: str) -> list:
-    return db.rows('SELECT * FROM upi.bank_files WHERE run_id=? ORDER BY at', (rid,))
+    """The statements the run's credits came from."""
+    ids = {r['file_id'] for r in db.rows('SELECT DISTINCT file_id FROM upi.credits WHERE run_id=?', (rid,))}
+    return [r for r in statements() if r['id'] in ids]
 
 
 # ---------------------------------------------------------------- matching
@@ -174,21 +194,15 @@ def match(rid: str, user: str, step=None) -> dict:
     run = get_run(rid)
     if not run or run['status'] != RunStatus.DRAFT:
         raise UpiError('Only a draft result can be matched.')
-    files = bank_files(rid)
-    if not files:
-        raise UpiError('Upload the bank statement first (Accounts).')
+    credits = master.of_run(run.get('ckeys') or [])
+    if not credits:
+        raise UpiError('This run has no credits. Delete it and start a new run after uploading the bank statement.')
     refs = latest_refs()
     missing = [f'{p} Due Report' for p in PRODUCTS if not refs.get(f'due_{p}')]
     if missing:
         raise UpiError('Upload the ' + ' and the '.join(missing) + ' first: they tell which LANs are active.')
     if not refs['lms']:
         raise UpiError('Upload the latest LMS collection report first: it shows what is already entered in LMS.')
-    say('Reading the bank statement…')
-    credits = []
-    for f in files:
-        for c in read_bank(db.fetch_file(f['stored']), f['bank']):
-            c['n'] = len(credits) + 1
-            credits.append(c)
     say('Reading the Due Reports and LMS reports…')
     due, lms = _load_due(refs), _load_lms(refs)
     a = (datetime.strptime(run['period_from'], '%Y-%m-%d') - timedelta(days=1)).strftime('%Y-%m-%d')
@@ -201,7 +215,19 @@ def match(rid: str, user: str, step=None) -> dict:
     say(f'Matching {len(credits):,} credits…')
     rows, shot_rows = matching.match(credits, due, lms, shots, msgs, memory=_memory(), uploaded=uploaded,
                                      agents=agent_of, decisions=run.get('decisions') or {})
-    sm = matching.summary(rows)
+    by_n = {c['n']: c for c in credits}
+    today = datetime.now().date()
+    for r in rows:
+        c = by_n.get(r['n'], {})
+        r['ckey'], r['carried'] = c.get('ckey', ''), c.get('carried', False)
+        try:
+            r['age'] = (today - datetime.strptime(r['date'], '%Y-%m-%d').date()).days
+        except ValueError:
+            r['age'] = 0
+        if r['status'] == Status.EXCEPTION and r['age'] > OLD_DAYS:
+            r['old'] = True
+            r['note'] = f"Old ({r['age']} days): " + r['note']
+    sm = {**matching.summary(rows), **_run_counts(run, rows)}
     sm['Screenshots in the period'] = len(shot_rows)
     for s in shot_rows:
         (s.get('ocr') or {}).pop('text', None)       # the OCR text is not needed after matching
@@ -210,6 +236,11 @@ def match(rid: str, user: str, step=None) -> dict:
     db.audit(user, rid, 'UPI result matched', {k: v for k, v in sm.items() if '₹' not in k})
     _changed()
     return sm
+
+
+def _run_counts(run: dict, rows: list) -> dict:
+    return {'Credits in this run': len(rows), 'Carried forward': sum(1 for r in rows if r.get('carried')),
+            'Old exceptions': sum(1 for r in rows if r.get('old') and r['status'] == Status.EXCEPTION)}
 
 
 def decide(rid: str, n: int, user: str, lan: str = '', leave: str = '') -> str:
@@ -238,7 +269,8 @@ def decide(rid: str, n: int, user: str, lan: str = '', leave: str = '') -> str:
         decisions[str(n)] = {'leave': leave.strip(), 'by': user}
         r.update(status=Status.LEFT_OUT, lan='', note=leave.strip(), decided_by=user)
         msg = f'Row {n} is left out.'
-    sm = {**matching.summary(rows), 'Screenshots in the period': (run.get('summary') or {}).get('Screenshots in the period', 0)}
+    sm = {**matching.summary(rows), **_run_counts(run, rows),
+          'Screenshots in the period': (run.get('summary') or {}).get('Screenshots in the period', 0)}
     db.execute('UPDATE upi.runs SET rows=?, decisions=?, summary=? WHERE id=?', (json.dumps(rows), json.dumps(decisions), json.dumps(sm), rid))
     db.audit(user, rid, 'UPI credit decided', msg)
     return msg
@@ -289,6 +321,7 @@ def approve(rid: str, user: str) -> None:
             if r.get('vpa') and r.get('lan') and r['status'] in (Status.READY, Status.IN_LMS):
                 c.execute('INSERT OR IGNORE INTO upi.payer_seen(utr, vpa, lan, source, at) VALUES(?,?,?,?,?)',
                           (r['utr'], r['vpa'], r['lan'], 'LMS' if r['status'] == Status.IN_LMS else rid, db.now()))
+    master.settle(rid, run['rows'])            # each credit's outcome; exceptions go back to Open for the next run
     status = RunStatus.APPROVED if ready else RunStatus.CHECKED
     db.execute('UPDATE upi.runs SET status=?, checker=?, approved_at=? WHERE id=?', (status, user, db.now(), rid))
     db.audit(user, rid, 'UPI result approved' if ready else 'UPI result checked, nothing for AllCloud', f'{len(ready)} rows for AllCloud')
@@ -321,6 +354,7 @@ def reject(rid: str, user: str, reason: str) -> None:
         raise UpiError('Write the reason for rejecting, so Operations knows what was wrong.')
     db.execute('UPDATE upi.runs SET status=?, comment=?, checker=?, closed_by=?, closed_at=? WHERE id=?',
                (RunStatus.REJECTED, reason.strip(), user, user, db.now(), rid))
+    master.release(rid)
     db.audit(user, rid, 'UPI result rejected', reason.strip())
     _changed()
     notify.safely(notify.rejected, run, user, reason.strip())
@@ -358,6 +392,7 @@ def discard(rid: str, user: str, is_admin: bool, reason: str) -> None:
         raise UpiError('Write why the draft is deleted.')
     db.execute('UPDATE upi.runs SET status=?, closed_by=?, closed_at=?, comment=? WHERE id=?',
                (RunStatus.DISCARDED, user, db.now(), reason.strip(), rid))
+    master.release(rid)
     db.audit(user, rid, 'UPI draft deleted', reason.strip())
     _changed()
 
@@ -367,7 +402,7 @@ def get_run(rid: str):
     init()
     r = db.one('SELECT * FROM upi.runs WHERE id=?', (rid,))
     if r:
-        for k in ('rows', 'shots', 'summary', 'decisions', 'files'):
+        for k in ('rows', 'shots', 'summary', 'decisions', 'files', 'ckeys'):
             r[k] = json.loads(r[k]) if r.get(k) else None
     return r
 
