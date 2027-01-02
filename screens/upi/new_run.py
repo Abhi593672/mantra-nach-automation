@@ -213,9 +213,10 @@ def _whatsapp_box(run, user, role, shots_n):
         if shots_n:
             with st.expander(f'See the {shots_n} screenshots: what OCR read, the LAN sent, and (after Match) the bank credit'):
                 shot_gallery(run, 'wa')
-        with st.expander('WhatsApp not working? Upload the group\'s chat export (ZIP)'):
+        zkey = f"upi_zip_{st.session_state.get('upi_zip_n', 0)}"
+        with st.expander('WhatsApp not working? Upload the group\'s chat export (ZIP)', expanded=bool(st.session_state.get(zkey))):
             st.caption('In WhatsApp on the phone: open the group → ⋮ → More → Export chat → Include media. Upload the ZIP here.')
-            z = st.file_uploader('Chat ZIP', type=['zip'], key=f"upi_zip_{st.session_state.get('upi_zip_n', 0)}", label_visibility='collapsed')
+            z = st.file_uploader('Chat ZIP', type=['zip'], key=zkey, label_visibility='collapsed')
             if z and st.button('Read the ZIP', key='upi_zip_go'):
                 st.session_state.upi_zip_n = st.session_state.get('upi_zip_n', 0) + 1
                 act('Reading the chat and its screenshots', lambda: _zip(z, user))
@@ -437,7 +438,7 @@ def _send_box(run, user, role):
         label = 'Send for approval' if upi.approval_on() else 'Create the files'
         if st.button(label, type='primary', disabled=not ok, key='upi_send'):
             act('Creating the files', lambda: (upi.send(run['id'], user), None)[1],
-                f"{upi.run_label(run)} ({run['id']}) sent for approval: {sm.get('Ready to upload', 0)} credits, "
+                f"{upi.run_label(run)} ({run['id']}) sent for approval: {sm.get('Ready to upload', 0)} credit(s), "
                 f"{inr(sm.get('Amount ready (₹)', 0))}.")
 
 

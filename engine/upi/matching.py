@@ -314,7 +314,7 @@ def match(credits: list, due: dict, lms: list, shots: list, messages: list, memo
             if d.get('leave'):
                 r['status'], r['note'], r['lan'] = Status.LEFT_OUT, d['leave'], ''
             elif d.get('lan') in due:
-                r['status'], r['lan'], r['how'] = Status.READY, d['lan'], 'LAN chosen by ' + d.get('by', '')
+                r['status'], r['lan'], r['how'], r['note'] = Status.READY, d['lan'], 'LAN chosen by ' + d.get('by', ''), ''
             r['decided_by'] = d.get('by', '')
         if r['lan'] in due:
             r['product'], r['customer'] = due[r['lan']]['product'], due[r['lan']]['name']
