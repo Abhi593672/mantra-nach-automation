@@ -194,7 +194,7 @@ def _ms(day: str, end: bool = False) -> int:
 def start_download(day_from: str, day_to: str, user: str) -> str:
     groups = wa_groups()
     if not groups:
-        raise UpiError('No WhatsApp group is set. An Admin must enter the collection group name (Administration → WhatsApp link).')
+        raise UpiError('No WhatsApp group is set. An Admin must enter the collection group name (UPI reconciliation → WhatsApp link).')
     if day_from > day_to:
         raise UpiError('The start date is after the end date.')
     return _start('download', user, _download, groups, day_from, day_to, user)
@@ -311,7 +311,7 @@ def _download(groups: list, day_from: str, day_to: str, user: str) -> dict:
             if not ok:
                 db.set_setting('upi_wa_health', 'unlinked', user)
                 raise UpiError('The WhatsApp number is not linked any more. An Admin must link it again '
-                               '(Administration → WhatsApp link). Meanwhile, use the ZIP backup.')
+                               '(UPI reconciliation → WhatsApp link). Meanwhile, use the ZIP backup.')
             for g in groups:
                 _say(f'Opening the group "{g}"…')
                 try:

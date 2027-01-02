@@ -72,7 +72,7 @@ CATALOG = [
         ('admin.roles', 'Create and change roles and permissions'),
         ('admin.settings', 'Change settings'),
         ('admin.log', 'See the activity log'),
-        ('admin.whatsapp', 'Link the WhatsApp number and set the collection groups (UPI)'),
+        ('admin.whatsapp', 'Open WhatsApp link (UPI): show the QR, link / unlink the number, set the collection groups'),
         ('nach.run.hand_over', 'Hand a NACH result to another person'),
     ]),
 ]
@@ -85,9 +85,9 @@ PAGES = {
     'NACH · New Run': 'nach.new.view', 'NACH · Approvals': 'nach.approvals.view', 'NACH · Master Upload': 'nach.master.view',
     'UPI · Home': 'upi.home.view', 'UPI · Runs': 'upi.runs.view', 'UPI · Run': 'upi.runs.view',
     'UPI · New Run': ('upi.bank', 'upi.inputs', 'upi.whatsapp', 'upi.run.create'), 'UPI · Approvals': 'upi.approvals.view',
-    'UPI · Agents': 'upi.agents.view',
+    'UPI · Agents': 'upi.agents.view', 'UPI · WhatsApp': 'admin.whatsapp',
     'Admin · Members': 'admin.members', 'Admin · Roles': 'admin.roles', 'Admin · Settings': 'admin.settings',
-    'Admin · Log': 'admin.log', 'Admin · WhatsApp': 'admin.whatsapp',
+    'Admin · Log': 'admin.log',
     'Admin': ('admin.members', 'admin.roles', 'admin.settings', 'admin.log'),   # the older single Admin page: any one of these
 }
 

@@ -404,6 +404,4 @@ def render(page, user, role):
         settings_page(user)
     elif page == 'Admin \u00b7 Log':
         log_page()
-    elif page == 'Admin \u00b7 WhatsApp':
-        from .upi import whatsapp_link
-        whatsapp_link.render(user, role)
+
