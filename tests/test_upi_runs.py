@@ -297,6 +297,17 @@ def test_a_utr_is_never_uploaded_twice_and_the_same_statement_is_refused(tmp_pat
     assert rows[0]['status'] == Status.UPLOADED and rid in rows[0]['how']
 
 
+def test_repeated_non_upi_credits_are_all_kept_and_an_overlapping_day_is_not_added_twice(tmp_path, people):
+    db.init()
+    rows = [('01/08/2026', 'YESF262135993041', 1000), ('01/08/2026', 'YESF262135993041', 1000),
+            ('01/08/2026', 'YESF262135993041', 2000), ('01/08/2026', 'UPI/501000000001/UPI/a@ybl/SBI/Y', 500)]
+    got = upi.upload_bank(bank(tmp_path, rows, name='aug1.xlsx'), 'aug1.xlsx', 'ICICI', 'ops@m.in')
+    assert (got['in_file'], got['new']) == (4, 4)  # two identical YESF credits are two credits
+    more = rows + [('02/08/2026', 'YESF262135993041', 1000)]
+    got = upi.upload_bank(bank(tmp_path, more, name='aug1-2.xlsx'), 'aug1-2.xlsx', 'ICICI', 'ops@m.in')
+    assert (got['in_file'], got['new'], got['already']) == (5, 1, 4)
+
+
 def test_bank_master_one_draft_at_a_time_and_exceptions_carry_forward(tmp_path, people, fake_ocr):
     setup_inputs(tmp_path)
     with pytest.raises(upi.UpiError, match='No open credits'):

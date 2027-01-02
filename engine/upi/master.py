@@ -23,11 +23,24 @@ from .store import init
 COLS = ('ckey', 'bank', 'date', 'time', 'amount', 'remark', 'ref', 'kind', 'utr', 'vpa', 'payer', 'last4', 'ops_lan')
 
 
-def ckey(c: dict) -> str:
-    """One credit's key: its UTR for UPI credits, else bank + date + reference + amount + remark."""
+def ckey(c: dict, nth: int = 1) -> str:
+    """One credit's key: its UTR for UPI credits. Other credits (NACH, YESF...) can repeat exactly on one day (same
+    remark, same amount), so their key is bank + date + time + reference + amount + remark + which repeat it is
+    (1st, 2nd...). The same day in an overlapping statement gives the same keys, so it is not added twice."""
     if c.get('kind') in MATCHED_KINDS and c.get('utr'):
         return 'UTR:' + c['utr']
-    return f"{c['bank']}|{c['date']}|{c.get('ref') or ''}|{c['amount']:.2f}|{(c.get('remark') or '')[:60]}"
+    return (f"{c['bank']}|{c['date']}|{c.get('time') or ''}|{c.get('ref') or ''}|{c['amount']:.2f}|"
+            f"{(c.get('remark') or '')[:60]}|#{nth}")
+
+
+def keys_of(credits: list) -> list:
+    seen = {}
+    out = []
+    for c in credits:
+        base = ckey(c, 0)
+        seen[base] = seen.get(base, 0) + 1
+        out.append(ckey(c, seen[base]))
+    return out
 
 
 def add_statement(path: str, bank: str, file_id: str, user: str) -> dict:
@@ -36,8 +49,7 @@ def add_statement(path: str, bank: str, file_id: str, user: str) -> dict:
     credits = read_bank(path, bank)
     have = {r['ckey'] for r in db.rows('SELECT ckey FROM upi.credits')}
     new = []
-    for c in credits:
-        k = ckey(c)
+    for k, c in zip(keys_of(credits), credits, strict=True):
         if k in have:
             continue
         have.add(k)
