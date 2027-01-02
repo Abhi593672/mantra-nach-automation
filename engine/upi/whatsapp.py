@@ -121,8 +121,7 @@ def _link(user: str) -> str:
         ctx, page, ok = _open(p, 15)
         if ok:                         # this server already has a working login: nothing to scan
             ctx.close()
-            db.set_setting('upi_wa_health', 'ok', user)
-            db.set_setting('upi_wa_health_at', db.now(), user)
+            _found_linked(user)
             return ('WhatsApp is already linked, so no QR code is needed. To link a different number, '
                     'click Unlink first, then Link WhatsApp.')
         try:
@@ -146,6 +145,15 @@ def _link(user: str) -> str:
     db.set_setting('upi_wa_health_at', db.now(), user)
     db.audit(user, '', 'WhatsApp linked', db.get_setting('upi_wa_number', ''))
     return 'WhatsApp is linked.'
+
+
+def _found_linked(user: str) -> None:
+    """The saved login works. If the portal has no record of the link (e.g. a new, empty database), record it now."""
+    if not db.get_setting('upi_wa_linked_at', ''):
+        db.set_setting('upi_wa_linked_at', db.now(), user)
+        db.set_setting('upi_wa_linked_by', user, user)
+    db.set_setting('upi_wa_health', 'ok', user)
+    db.set_setting('upi_wa_health_at', db.now(), user)
 
 
 def unlink(user: str) -> str:
@@ -175,8 +183,11 @@ def _health(user: str) -> str:
             ctx, _page, ok = _open(p, 60)
             ctx.close()
     was = db.get_setting('upi_wa_health', '')
-    db.set_setting('upi_wa_health', 'ok' if ok else 'unlinked', user)
-    db.set_setting('upi_wa_health_at', db.now(), user)
+    if ok:
+        _found_linked(user)
+    else:
+        db.set_setting('upi_wa_health', 'unlinked', user)
+        db.set_setting('upi_wa_health_at', db.now(), user)
     if not ok and was != 'unlinked':
         from . import notify
         notify.safely(notify.whatsapp_unlinked, user)
