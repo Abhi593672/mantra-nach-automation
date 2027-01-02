@@ -42,7 +42,7 @@ def bank(tmp_path, rows, name='ICICI_statement.xlsx'):
         tmp_path / name,
         'Detailed Statement',
         head,
-        [(i + 1, d, d, '', rem, 0, amt, 100000) for i, (d, rem, amt) in enumerate(rows)],
+        [(i + 1, d, d, '', rem, 0, amt, 100000 + sum(a for _, _, a in rows[: i + 1])) for i, (d, rem, amt) in enumerate(rows)],
     )
 
 
@@ -306,6 +306,27 @@ def test_repeated_non_upi_credits_are_all_kept_and_an_overlapping_day_is_not_add
     more = rows + [('02/08/2026', 'YESF262135993041', 1000)]
     got = upi.upload_bank(bank(tmp_path, more, name='aug1-2.xlsx'), 'aug1-2.xlsx', 'ICICI', 'ops@m.in')
     assert (got['in_file'], got['new'], got['already']) == (5, 1, 4)
+
+
+def test_a_raw_statement_uses_the_balance_so_overlapping_downloads_never_double_count(tmp_path, people):
+    db.init()
+    day1 = [('01/08/2026', 'YESF262135993041', 1000), ('01/08/2026', 'YESF262135993041', 1000),
+            ('01/08/2026', 'TPSL-01/08/2026-NACH5287-ICIC', 12581)]
+    day2 = [('02/08/2026', 'YESF262135993041', 1000), ('02/08/2026', 'UPI/501000000009/UPI/a@ybl/SBI/Y', 700)]
+
+    def raw(rows, name, start=100000.0):       # a real download: the balance after every line
+        bal, out = start, []
+        for d, rem, amt in rows:
+            bal += amt
+            out.append((len(out) + 1, d, d, '', rem, 0, amt, bal))
+        head = ['S No.', 'Value Date', 'Transaction Date', 'Cheque Number', 'Transaction Remarks',
+                'Withdrawal Amount (INR )', 'Deposit Amount (INR )', 'Balance (INR )']
+        return _book(tmp_path / name, 'Detailed Statement', head, out)
+
+    assert upi.upload_bank(raw(day1[1:], 'part.xlsx', 101000.0), 'part.xlsx', 'ICICI', 'ops@m.in')['new'] == 2
+    got = upi.upload_bank(raw(day1 + day2, 'both.xlsx'), 'both.xlsx', 'ICICI', 'ops@m.in')
+    assert (got['in_file'], got['new'], got['already']) == (5, 3, 2)   # a file starting mid-day: only the new lines
+    assert upi.master.counts()['total'] == 5
 
 
 def test_bank_master_one_draft_at_a_time_and_exceptions_carry_forward(tmp_path, people, fake_ocr):

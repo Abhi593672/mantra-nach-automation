@@ -17,25 +17,28 @@ from openpyxl import Workbook
 from .. import db
 from ..nach.excel import style
 from .readers import read_bank
-from .rules import MATCHED_KINDS, OLD_DAYS, Credit, Status
+from .rules import MATCHED_KINDS, OLD_DAYS, Credit, Status, UpiError
 from .store import init
 
 COLS = ('ckey', 'bank', 'date', 'time', 'amount', 'remark', 'ref', 'kind', 'utr', 'vpa', 'payer', 'last4', 'ops_lan')
 
 
 def ckey(c: dict, nth: int = 1) -> str:
-    """One credit's key: its UTR for UPI credits. Other credits (NACH, YESF...) can repeat exactly on one day (same
-    remark, same amount), so their key is bank + date + time + reference + amount + remark + which repeat it is
-    (1st, 2nd...). The same day in an overlapping statement gives the same keys, so it is not added twice."""
+    """One credit's key. UPI credits: the UTR. Other credits (NACH, YESF, PayU...) can look exactly alike on one day, so:
+    - with the account balance after the line (raw bank downloads): bank + date + amount + remark + balance, which is
+      different on every line and the same in every download, however the statements overlap;
+    - without a balance column: bank + date + time + reference + amount + remark + which repeat it is (1st, 2nd...)."""
     if c.get('kind') in MATCHED_KINDS and c.get('utr'):
         return 'UTR:' + c['utr']
-    return (f"{c['bank']}|{c['date']}|{c.get('time') or ''}|{c.get('ref') or ''}|{c['amount']:.2f}|"
-            f"{(c.get('remark') or '')[:60]}|#{nth}")
+    base = f"{c['bank']}|{c['date']}|{c['amount']:.2f}|{(c.get('remark') or '')[:60]}"
+    if c.get('balance') is not None:
+        return f"{base}|bal {c['balance']:.2f}"
+    return f"{base}|{c.get('time') or ''}|{c.get('ref') or ''}|#{nth}"
 
 
 def keys_of(credits: list) -> list:
-    seen = {}
-    out = []
+    """The keys of a statement's credits in order (the repeat number counts only lines that look exactly alike)."""
+    seen, out = {}, []
     for c in credits:
         base = ckey(c, 0)
         seen[base] = seen.get(base, 0) + 1
@@ -44,17 +47,27 @@ def keys_of(credits: list) -> list:
 
 
 def add_statement(path: str, bank: str, file_id: str, user: str) -> dict:
-    """Add a statement's credits to the master; credits already there are skipped. Returns the counts."""
+    """Add a statement's credits to the master; credits already there are skipped. Returns the counts.
+    Two checks keep the master right: every line of the file must have its own key, and the master must grow by
+    exactly the number of new credits. If either fails, nothing is saved."""
     init()
     credits = read_bank(path, bank)
+    keys = keys_of(credits)
+    upi_seen, clash = set(), []
+    for k, c in zip(keys, credits, strict=True):
+        if k.startswith('UTR:'):
+            if k in upi_seen:
+                clash.append(f"UTR {c['utr']} appears twice")
+            upi_seen.add(k)
+    if len(set(keys)) != len(keys) and not clash:
+        clash.append('two lines could not be told apart')
+    if clash:
+        raise UpiError(f"This statement was not added: {clash[0]}. Upload the statement exactly as downloaded from the bank. "
+                       'Nothing was saved.')
     have = {r['ckey'] for r in db.rows('SELECT ckey FROM upi.credits')}
-    new = []
-    for k, c in zip(keys_of(credits), credits, strict=True):
-        if k in have:
-            continue
-        have.add(k)
-        new.append((k, c))
+    new = [(k, c) for k, c in zip(keys, credits, strict=True) if k not in have]
     with db.conn() as cx:
+        before = cx.execute('SELECT COUNT(*) AS n FROM upi.credits').fetchone()['n']
         for k, c in new:
             status = Credit.OPEN if c['kind'] in MATCHED_KINDS else Credit.NOT_UPI
             cx.execute('INSERT INTO upi.credits(ckey, bank, date, time, amount, remark, ref, kind, utr, vpa, payer, last4, ops_lan, '
@@ -62,6 +75,9 @@ def add_statement(path: str, bank: str, file_id: str, user: str) -> dict:
                        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                        (k, c['bank'], c['date'], c['time'], c['amount'], c['remark'], c['ref'], c['kind'], c['utr'], c['vpa'],
                         c['payer'], c['last4'], c['ops_lan'], file_id, user, db.now(), status, '', 0, '', '', '', db.now()))
+        after = cx.execute('SELECT COUNT(*) AS n FROM upi.credits').fetchone()['n']
+        if after - before != len(new):
+            raise UpiError('This statement was not added: the credit count did not add up. Nothing was saved.')
     days = sorted(c['date'] for c in credits)
     return {'in_file': len(credits), 'new': len(new), 'already': len(credits) - len(new),
             'new_upi': sum(1 for _, c in new if c['kind'] in MATCHED_KINDS), 'first': days[0], 'last': days[-1]}

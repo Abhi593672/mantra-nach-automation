@@ -115,11 +115,13 @@ WITHDRAWAL = ('Withdrawal Amt (INR)', 'Withdrawal Amt', 'Withdrawal Amount', 'Wi
 DATE = ('Transaction Date', 'Txn Date', 'Tran Date', 'Value Date', 'Date')
 POSTED = ('Transaction Posted Date', 'Posted Date', 'Transaction Posted Date & Time')
 REF = ('Cheque. No./Ref. No.', 'Cheque No/Ref No', 'Ref No', 'Reference No', 'Cheque No', 'Chq/Ref No')
+BALANCE = ('Balance (INR )', 'Balance (INR)', 'Balance Amt', 'Balance Amount', 'Closing Balance', 'Balance')
 OPS_LAN = ('Loan', 'LAN')            # a statement Ops already worked on: their LAN (used only to measure accuracy)
 
 
 def read_bank(path: str, bank: str = 'ICICI') -> list:
-    """Every credit of a bank statement: [{n, bank, date, time, remark, ref, amount, kind, utr, vpa, payer, last4, ops_lan}].
+    """Every credit of a bank statement: [{n, bank, date, time, remark, ref, amount, kind, balance, utr, vpa, payer, last4,
+    ops_lan}]. `balance` is the account balance after the line (raw downloads have it; None when the file has no balance).
     A raw download has Withdrawal and Deposit columns (only deposits are read). A worked sheet that has one amount
     column (often still headed 'Withdrawal Amt') holds credits only."""
     headers, data = _sheet_with(path, (REMARK, DATE))
@@ -127,7 +129,7 @@ def read_bank(path: str, bank: str = 'ICICI') -> list:
         raise UpiError('This does not look like a bank statement: no "Transaction Remarks" and "Transaction Date" '
                        'columns were found. Upload the statement as downloaded from the bank.')
     i_rem, i_date, i_post, i_ref = _find(headers, *REMARK), _find(headers, *DATE), _find(headers, *POSTED), _find(headers, *REF)
-    i_dep, i_wd = _find(headers, *DEPOSIT), _find(headers, *WITHDRAWAL)
+    i_dep, i_wd, i_bal = _find(headers, *DEPOSIT), _find(headers, *WITHDRAWAL), _find(headers, *BALANCE)
     i_amt = i_dep if i_dep is not None else (i_wd if i_wd is not None else _find(headers, 'Amount', 'Amount (INR)'))
     if i_amt is None:
         raise UpiError('No amount column was found in the bank statement (Deposit / Credit amount).')
@@ -149,6 +151,7 @@ def read_bank(path: str, bank: str = 'ICICI') -> list:
         out.append({'n': len(out) + 1, 'bank': bank, 'date': when.strftime('%Y-%m-%d'),
                     'time': when.strftime('%H:%M') if (when.hour or when.minute) else '',
                     'remark': remark, 'ref': _text(cell(i_ref)), 'amount': round(amount, 2), 'kind': kind_of(remark),
+                    'balance': round(_num(cell(i_bal)), 2) if i_bal is not None and _num(cell(i_bal)) is not None else None,
                     **p, 'ops_lan': lan if re.fullmatch(r'[A-Z]{2,4}\d{6,}', lan) else ''})
     if not out:
         raise UpiError('No credits were found in this bank statement.')
