@@ -163,7 +163,8 @@ def pair_shots(credits: list, shots: list) -> dict:
             continue
         def close(c, o=o):
             if c.get('time') and o.get('time'):          # both have a time: within ±15 minutes
-                return (_minutes(c['date'], c['time'], o.get('date') or c['date'], o['time']) or 9e9) <= TIME_MINUTES
+                gap = _minutes(c['date'], c['time'], o.get('date') or c['date'], o['time'])
+                return gap is not None and gap <= TIME_MINUTES     # 0 minutes apart is a fit too
             return bool(o.get('date')) and o['date'] == c['date']     # statement without times: the same day
         fits = [c for c in free if abs(c['amount'] - (o.get('amount') or -1)) < 0.01 and close(c)]
         if len(fits) == 1:
@@ -262,6 +263,9 @@ def match(credits: list, due: dict, lms: list, shots: list, messages: list, memo
     upi = [c for c in credits if c['kind'] in MATCHED_KINDS]
     open_credits = [c for c in upi if c['utr'] not in in_lms and c['utr'] not in uploaded]
     paired = pair_shots(open_credits, shots)
+    used = {id(x) for x in paired.values()}   # credits already done (LMS / uploaded) keep their screenshot too
+    done_paired = pair_shots([c for c in upi if c['utr'] in in_lms or c['utr'] in uploaded],
+                             [sh for sh in shots if id(sh) not in used])
     rows, seen_utr = [], set()
     for c in credits:
         r = {k: c.get(k, '') for k in ('n', 'bank', 'date', 'time', 'amount', 'remark', 'kind', 'utr', 'vpa', 'payer', 'last4', 'ops_lan')}
@@ -274,10 +278,15 @@ def match(credits: list, due: dict, lms: list, shots: list, messages: list, memo
             r['status'], r['note'] = Status.LEFT_OUT, 'Same UTR appears earlier in this result (statement uploaded twice?)'
             continue
         seen_utr.add(c['utr'])
-        if c['utr'] in in_lms:
-            r['status'], r['lan'], r['how'] = Status.IN_LMS, in_lms[c['utr']], 'UTR found in the LMS report'
-        elif c['utr'] in uploaded:
-            r['status'], r['how'] = Status.UPLOADED, f"Sent to AllCloud in result {uploaded[c['utr']]}"
+        if c['utr'] in in_lms or c['utr'] in uploaded:
+            if c['utr'] in in_lms:
+                r['status'], r['lan'], r['how'] = Status.IN_LMS, in_lms[c['utr']], 'UTR found in the LMS report'
+            else:
+                r['status'], r['how'] = Status.UPLOADED, f"Sent to AllCloud in result {uploaded[c['utr']]}"
+            s = done_paired.get(c['n'])
+            if s:                           # its screenshot belongs to this credit (nothing more to do with it)
+                s['state'], s['credit'] = Shot.USED, c['n']
+                r['shot'] = s.get('img_id', '')
         else:
             s = paired.get(c['n'])
             cand = {}

@@ -313,6 +313,17 @@ def test_screenshots_posted_later_count_when_they_show_a_payment_in_the_period(t
     assert row['utr'] == '501000000001' and row['lan'] == 'MCL19990000000011'
 
 
+def test_a_screenshot_of_a_credit_already_in_lms_is_linked_to_that_credit():
+    credits = [{'n': 1, 'bank': 'ICICI', 'date': '2026-11-24', 'time': '10:30', 'amount': 3000.0, 'remark': 'UPI/501000000001/x',
+                'kind': 'UPI', 'utr': '501000000001', 'vpa': '', 'payer': '', 'last4': '', 'ops_lan': ''}]
+    shot = {'img_id': 'i1', 'msg_id': 'm1', 'ts': '2026-11-24 10:31', 'sender': 'A', 'caption': '', 'sha256': 'x',
+            'ocr': json.loads(screenshot('501000000001', 3000))}
+    rows, shots = matching.match(credits, {}, [{'utr': '501000000001', 'lan': 'MCL19990000000011'}], [shot], [],
+                                 memory={}, uploaded={}, agents={}, decisions={})
+    assert rows[0]['status'] == Status.IN_LMS and rows[0]['shot'] == 'i1'
+    assert shots[0]['state'] == 'Matched to a credit' and shots[0]['credit'] == 1
+
+
 def test_a_bank_download_that_says_it_is_one_cell_big_is_read_in_full(tmp_path):
     """ICICI's DetailedStatement.xlsx writes <dimension ref="A1"/>: every row must still be read."""
     import zipfile
@@ -521,3 +532,12 @@ def test_whatsapp_link_can_be_given_to_operations_by_role():
     from screens.navigation import OLD_PAGES
 
     assert OLD_PAGES['Admin · WhatsApp'] == 'UPI · WhatsApp'  # old links and saved sign-ins open the new place
+
+
+def test_a_cut_off_utr_screenshot_at_the_same_minute_as_the_credit_is_paired():
+    c = {'n': 1, 'bank': 'ICICI', 'date': '2026-11-24', 'time': '12:02', 'amount': 1500.0, 'remark': 'UPI/618800000001/x',
+         'kind': 'UPI', 'utr': '618800000001', 'vpa': '', 'payer': '', 'last4': '', 'ops_lan': ''}
+    o = {**json.loads(screenshot('', 1500, cut=True, time='12:02'))}
+    shot = {'img_id': 'i1', 'msg_id': 'm1', 'ts': '2026-11-24 12:05', 'sender': 'A', 'caption': '', 'sha256': 'y', 'ocr': o}
+    _rows, shots = matching.match([c], {}, [], [shot], [], memory={}, uploaded={}, agents={}, decisions={})
+    assert shots[0]['state'] == 'Matched to a credit'
