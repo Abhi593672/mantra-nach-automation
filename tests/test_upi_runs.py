@@ -9,7 +9,7 @@ import pytest
 from openpyxl import Workbook, load_workbook
 
 from engine import access, db, upi
-from engine.upi import ocr, whatsapp
+from engine.upi import matching, ocr, whatsapp
 from engine.upi.rules import Status
 
 
@@ -133,6 +133,12 @@ def screenshot(utr, amount, text='', cut=False, time='10:30'):
     ).encode()
 
 
+def statement_run(path, name, bank='ICICI', user='acc@m.in', ops='ops@m.in'):
+    """Upload a statement to the bank master, then Operations starts a run with the open credits."""
+    upi.upload_bank(path, name, bank, user)
+    return upi.start_run(ops)
+
+
 def setup_inputs(tmp_path, user='ops@m.in'):
     upi.upload_ref(due(tmp_path, LANS), 'Detailed_Due_Report_20261207_BL.xlsx', 'due', user)
     upi.upload_ref(
@@ -147,7 +153,7 @@ def setup_inputs(tmp_path, user='ops@m.in'):
 
 
 def test_full_result_bank_to_allcloud(tmp_path, people, fake_ocr):
-    rid = upi.upload_bank(
+    rid = statement_run(
         bank(
             tmp_path,
             [
@@ -245,7 +251,7 @@ def test_full_result_bank_to_allcloud(tmp_path, people, fake_ocr):
     assert upi.get_run(rid)['status'] == 'UPLOADED'
     acts = [t['action'] for t in upi.timeline(rid)]
     for a in (
-        'UPI bank statement uploaded',
+        'UPI run started',
         'UPI result matched',
         'UPI credit decided',
         'UPI result sent for approval',
@@ -259,14 +265,14 @@ def test_full_result_bank_to_allcloud(tmp_path, people, fake_ocr):
 def test_a_utr_is_never_uploaded_twice_and_the_same_statement_is_refused(tmp_path, people, fake_ocr):
     setup_inputs(tmp_path)
     path = bank(tmp_path, [('24/11/2026', 'UPI/501000000001/UPI/9000001111@axl/FINO/AXL1', 3000)])
-    rid = upi.upload_bank(path, 'stmt.xlsx', 'ICICI', 'acc@m.in')
-    with pytest.raises(upi.UpiError, match='already in result'):
+    rid = statement_run(path, 'stmt.xlsx', 'ICICI', 'acc@m.in')
+    with pytest.raises(upi.UpiError, match='already uploaded'):
         upi.upload_bank(path, 'stmt again.xlsx', 'ICICI', 'acc@m.in')
     upi.match(rid, 'ops@m.in')
     upi.decide(rid, 1, 'ops@m.in', lan='MCL19990000000011')
     upi.send(rid, 'ops@m.in')
     upi.approve(rid, 'chk@m.in')
-    rid2 = upi.upload_bank(
+    got = upi.upload_bank(
         bank(
             tmp_path,
             [
@@ -279,15 +285,62 @@ def test_a_utr_is_never_uploaded_twice_and_the_same_statement_is_refused(tmp_pat
         'ICICI',
         'acc@m.in',
     )
+    assert (got['in_file'], got['new'], got['already']) == (2, 1, 1)  # the overlapping credit is already in the bank master
+    rid2 = upi.start_run('ops@m.in')
     upi.match(rid2, 'ops@m.in')
     rows = upi.get_run(rid2)['rows']
+    assert [r['utr'] for r in rows] == ['501000000002']
+    assert rows[0]['suggestions'][0]['lan'] == 'MCL19990000000011'  # payer memory: this UPI ID paid this LAN before
+    # a credit that reaches the matching with its UTR already uploaded (e.g. a second bank account) is never sent twice
+    rows = matching.match([{**rows[0], 'utr': '501000000001', 'n': 1}], {}, [], [], [], memory={},
+                          uploaded={'501000000001': rid}, agents={}, decisions={})[0]
     assert rows[0]['status'] == Status.UPLOADED and rid in rows[0]['how']
-    assert rows[1]['suggestions'][0]['lan'] == 'MCL19990000000011'  # payer memory: this UPI ID paid this LAN before
+
+
+def test_bank_master_one_draft_at_a_time_and_exceptions_carry_forward(tmp_path, people, fake_ocr):
+    setup_inputs(tmp_path)
+    with pytest.raises(upi.UpiError, match='No open credits'):
+        upi.start_run('ops@m.in')
+    upi.upload_bank(bank(tmp_path, [('24/11/2026', 'UPI/501000000001/UPI/9000001111@axl/FINO/AXL1', 3000),
+                                    ('24/11/2026', 'UPI/700000000020/UPI/z@ybl/SBI/Y', 650),
+                                    ('24/11/2026', 'YESF262185858444', 52000)], name='d1.xlsx'), 'd1.xlsx', 'ICICI', 'ops@m.in')
+    c = upi.master.counts()
+    assert (c['total'], c['open'], c['carried']) == (3, 2, 0)  # the YESF credit is listed only
+    rid = upi.start_run('ops@m.in')
+    assert rid.startswith('UR-') and upi.master.counts()['open'] == 0
+    with pytest.raises(upi.UpiError, match='still a draft'):
+        upi.start_run('ops@m.in')
+    # the next day's statement, uploaded while the run is open, waits for the next run
+    d2 = bank(tmp_path, [('25/11/2026', 'UPI/700000000021/UPI/y@ybl/SBI/Y', 800)], name='d2.xlsx')
+    upi.upload_bank(d2, 'd2.xlsx', 'ICICI', 'ops@m.in')
+    assert upi.master.counts()['open'] == 1
+    upi.match(rid, 'ops@m.in')
+    n = next(r['n'] for r in upi.get_run(rid)['rows'] if r['utr'] == '501000000001')
+    upi.decide(rid, n, 'ops@m.in', lan='MCL19990000000011')
+    upi.send(rid, 'ops@m.in')
+    upi.approve(rid, 'chk@m.in')
+    st = {r['utr']: r for r in upi.master.rows_for_screen()}
+    assert st['501000000001']['status'] == upi.Credit.UPLOADED and st['501000000001']['lan'] == 'MCL19990000000011'
+    assert st['700000000020']['status'] == upi.Credit.OPEN and st['700000000020']['run_id'] == rid  # carried forward
+    c = upi.master.counts()
+    assert (c['open'], c['carried']) == (2, 1)
+    rid2 = upi.start_run('ops@m.in')
+    assert rid2 != rid
+    sm = upi.match(rid2, 'ops@m.in')
+    assert sm['Credits in this run'] == 2 and sm['Carried forward'] == 1
+    assert sm['Old exceptions'] == 2  # November 2026 credits are more than 30 days old
+    assert all(r['note'].startswith('Old (') for r in upi.get_run(rid2)['rows'] if r['status'] == Status.EXCEPTION)
+    # a rejected run gives its credits back as open
+    upi.send(rid2, 'ops@m.in')
+    upi.reject(rid2, 'chk@m.in', 'wrong')
+    assert upi.master.counts()['open'] == 2
+    xl = upi.master.excel(upi.master.rows_for_screen())
+    assert xl[:2] == b'PK'
 
 
 def test_send_back_reject_and_delete(tmp_path, people, fake_ocr):
     setup_inputs(tmp_path)
-    rid = upi.upload_bank(
+    rid = statement_run(
         bank(tmp_path, [('24/11/2026', 'UPI/700000000009/UPI/x@ybl/SBI/Y', 999)]), 's.xlsx', 'ICICI', 'acc@m.in'
     )
     upi.match(rid, 'ops@m.in')
@@ -299,13 +352,14 @@ def test_send_back_reject_and_delete(tmp_path, people, fake_ocr):
     upi.send(rid, 'ops@m.in')
     upi.reject(rid, 'chk@m.in', 'Wrong statement')
     assert upi.get_run(rid)['status'] == 'REJECTED'
-    rid2 = upi.upload_bank(
+    rid2 = statement_run(
         bank(tmp_path, [('24/11/2026', 'UPI/700000000010/UPI/x@ybl/SBI/Y', 999)], name='t.xlsx'), 't.xlsx', 'ICICI', 'acc@m.in'
     )
+    assert len(upi.get_run(rid2)['ckeys']) == 2  # the rejected run's credit came back as open
     with pytest.raises(upi.UpiError, match='Only the person who made this draft'):
-        upi.discard(rid2, 'ops@m.in', False, 'wrong')
-    upi.discard(rid2, 'acc@m.in', False, 'wrong file')
-    assert upi.get_run(rid2)['status'] == 'DISCARDED'
+        upi.discard(rid2, 'acc@m.in', False, 'wrong')
+    upi.discard(rid2, 'ops@m.in', False, 'wrong file')
+    assert upi.get_run(rid2)['status'] == 'DISCARDED' and upi.master.counts()['open'] == 2
 
 
 def test_whatsapp_chat_export_zip(tmp_path, fake_ocr):

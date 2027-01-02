@@ -70,7 +70,7 @@ def test_pages_with_a_result_in_each_state(tmp_path, monkeypatch):
 
     from engine import upi
     from engine.upi import ocr, whatsapp
-    from tests.test_upi_runs import bank, screenshot, setup_inputs
+    from tests.test_upi_runs import bank, screenshot, setup_inputs, statement_run
 
     monkeypatch.setattr(ocr, 'read', lambda data, year=None: {**json.loads(data), 'error': ''})
     db.init()
@@ -93,16 +93,16 @@ def test_pages_with_a_result_in_each_state(tmp_path, monkeypatch):
         'test',
     )
     rows = [('24/11/2026', 'UPI/501000000001/UPI/a@ybl/SBI/Y', 3000), ('24/11/2026', 'UPI/700000000001/UPI/b@ybl/SBI/Y', 500)]
-    approved = upi.upload_bank(bank(tmp_path, rows, name='a.xlsx'), 'a.xlsx', 'ICICI', 'acc@m.in')
+    approved = statement_run(bank(tmp_path, rows, name='a.xlsx'), 'a.xlsx', 'ICICI', 'acc@m.in')
     upi.match(approved, 'ops@m.in')
     upi.send(approved, 'ops@m.in')
     upi.approve(approved, 'chk@m.in')
-    pending = upi.upload_bank(
+    pending = statement_run(
         bank(tmp_path, [('25/11/2026', 'UPI/700000000002/UPI/c@ybl/SBI/Y', 700)], name='b.xlsx'), 'b.xlsx', 'ICICI', 'acc@m.in'
     )
     upi.match(pending, 'ops@m.in')
     upi.send(pending, 'ops@m.in')
-    draft = upi.upload_bank(
+    draft = statement_run(
         bank(tmp_path, [('26/11/2026', 'UPI/700000000003/UPI/d@ybl/SBI/Y', 900)], name='c.xlsx'), 'c.xlsx', 'ICICI', 'acc@m.in'
     )
     upi.match(draft, 'ops@m.in')
@@ -113,6 +113,8 @@ def test_pages_with_a_result_in_each_state(tmp_path, monkeypatch):
         ('Checker', 'chk@m.in', 'UPI · Approvals', None, 'Your decision'),
         ('Checker', 'chk@m.in', 'UPI · Run', pending, 'Your decision'),
         ('Accounts', 'acc@m.in', 'UPI · New Run', None, 'Bank statement'),
+        ('Operations', 'ops@m.in', 'UPI · Bank', None, 'Bank master'),
+        ('Accounts', 'acc@m.in', 'UPI · Bank', None, 'open for the next run'),
         ('Admin', 'admin', 'UPI · WhatsApp', None, 'Number and groups'),
         ('Operations', 'ops@m.in', 'home', None, 'UPI result'),
     ]:
@@ -137,7 +139,7 @@ def test_buttons_match_approve_and_send_back(tmp_path, monkeypatch):
 
     from engine import upi
     from engine.upi import ocr
-    from tests.test_upi_runs import bank, setup_inputs
+    from tests.test_upi_runs import bank, setup_inputs, statement_run
 
     monkeypatch.setattr(ocr, 'read', lambda data, year=None: {**json.loads(data), 'error': ''})
     db.init()
@@ -145,7 +147,7 @@ def test_buttons_match_approve_and_send_back(tmp_path, monkeypatch):
         db.add_user(u, 'Pw@12345678', r, email=u, must_change=0)
     db.set_setting('show_upi', 'on', 'test')
     setup_inputs(tmp_path)
-    rid = upi.upload_bank(
+    rid = statement_run(
         bank(tmp_path, [('24/11/2026', 'UPI/501000000005/UPI/m@ybl/SBI/Y', 2232)]), 's.xlsx', 'ICICI', 'acc@m.in'
     )
 

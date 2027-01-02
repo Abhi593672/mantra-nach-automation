@@ -10,7 +10,7 @@ from .common import open_run
 def render(user, role, go):
     rows = upi.history()
     if not rows:
-        st.info('No UPI result yet. Accounts starts one by uploading the bank statement on New reconciliation.')
+        st.info('No UPI result yet. Upload the bank statement, then click Start reconciliation on New reconciliation.')
         return
     statuses = sorted({r['Status'] for r in rows})
     pick = st.multiselect('Status', statuses, key='upi_runs_status', placeholder='All statuses', label_visibility='collapsed')

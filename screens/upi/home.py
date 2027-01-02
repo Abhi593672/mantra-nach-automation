@@ -56,7 +56,7 @@ def render(user, role, go):
     with st.container(border=True):
         st.markdown('**Latest results**')
         if not rows:
-            st.caption('No UPI result yet. Accounts starts one by uploading the bank statement on **New reconciliation**.')
+            st.caption('No UPI result yet. Upload the bank statement, then click **Start reconciliation** on **New reconciliation**.')
         else:
             pick = ui.clickable_table([{k: r[k] for k in ('Result ID', 'Credits', 'Ready', 'Exceptions', 'Status')} for r in rows],
                                       'upi_home_runs')
