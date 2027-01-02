@@ -298,6 +298,21 @@ def test_a_utr_is_never_uploaded_twice_and_the_same_statement_is_refused(tmp_pat
     assert rows[0]['status'] == Status.UPLOADED and rid in rows[0]['how']
 
 
+def test_screenshots_posted_later_count_when_they_show_a_payment_in_the_period(tmp_path, people, fake_ocr):
+    rid = statement_run(bank(tmp_path, [('24/11/2026', 'UPI/501000000001/UPI/a@ybl/SBI/Y', 3000)]), 's.xlsx')
+    setup_inputs(tmp_path)
+    whatsapp.save_messages([
+        {'id': 'late', 'ts': '2026-12-04 12:03', 'sender': 'Agent', 'text': 'MCL19990000000011 KESHAVRAM',
+         'images': [{'bytes': screenshot('501000000001', 3000, 'from Keshavram')}]},          # screenshot dated 24-11
+        {'id': 'other', 'ts': '2026-12-05 10:00', 'sender': 'Agent', 'text': '',
+         'images': [{'bytes': screenshot('501000000099', 500).replace(b'2026-11-24', b'2026-12-05')}]},
+    ], 'Automation', 'ops@m.in', 'test')
+    assert [s['msg_id'] for s in upi.run_screenshots(upi.get_run(rid))] == ['late']
+    upi.match(rid, 'ops@m.in')
+    row = upi.get_run(rid)['rows'][0]
+    assert row['utr'] == '501000000001' and row['lan'] == 'MCL19990000000011'
+
+
 def test_a_bank_download_that_says_it_is_one_cell_big_is_read_in_full(tmp_path):
     """ICICI's DetailedStatement.xlsx writes <dimension ref="A1"/>: every row must still be read."""
     import zipfile
