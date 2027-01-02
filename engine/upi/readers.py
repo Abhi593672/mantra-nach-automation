@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 
-from ..nach.excel import sheet_rows
+from ..nach.excel import sheet_rows as _nach_sheet_rows
 from .rules import DUE_PRODUCT, KIND_RULES, UTR_RE, Kind, UpiError
 
 
@@ -30,6 +30,21 @@ def _find(headers: list, *names: str):
             if h and h.startswith(k):
                 return i
     return None
+
+
+def sheet_rows(path: str) -> dict:
+    """All sheets as {name: rows}. Bank downloads (ICICI "DetailedStatement") often say in the file that the sheet is
+    one cell big; the size written in the file is ignored so every row is read."""
+    if path.lower().endswith('.xlsb'):
+        return _nach_sheet_rows(path)
+    from openpyxl import load_workbook
+    wb = load_workbook(path, data_only=True, read_only=True)
+    out = {}
+    for ws in wb.worksheets:
+        ws.reset_dimensions()
+        out[ws.title] = [list(r) for r in ws.iter_rows(values_only=True)]
+    wb.close()
+    return out
 
 
 def _sheet_with(path: str, must: tuple, scan: int = 30):

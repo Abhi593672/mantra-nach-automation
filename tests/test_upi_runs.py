@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import zipfile
 from datetime import datetime
 
@@ -9,7 +10,7 @@ import pytest
 from openpyxl import Workbook, load_workbook
 
 from engine import access, db, upi
-from engine.upi import matching, ocr, whatsapp
+from engine.upi import matching, ocr, readers, whatsapp
 from engine.upi.rules import Status
 
 
@@ -295,6 +296,21 @@ def test_a_utr_is_never_uploaded_twice_and_the_same_statement_is_refused(tmp_pat
     rows = matching.match([{**rows[0], 'utr': '501000000001', 'n': 1}], {}, [], [], [], memory={},
                           uploaded={'501000000001': rid}, agents={}, decisions={})[0]
     assert rows[0]['status'] == Status.UPLOADED and rid in rows[0]['how']
+
+
+def test_a_bank_download_that_says_it_is_one_cell_big_is_read_in_full(tmp_path):
+    """ICICI's DetailedStatement.xlsx writes <dimension ref="A1"/>: every row must still be read."""
+    import zipfile
+    src = bank(tmp_path, [('01/11/2026', 'UPI/501000000001/UPI/a@ybl/SBI/Y', 500),
+                          ('02/11/2026', 'UPI/501000000002/UPI/b@ybl/SBI/Y', 700)], name='src.xlsx')
+    out = tmp_path / 'DetailedStatement.xlsx'
+    with zipfile.ZipFile(src) as zi, zipfile.ZipFile(out, 'w') as zo:
+        for item in zi.infolist():
+            data = zi.read(item.filename)
+            if item.filename.startswith('xl/worksheets/sheet'):
+                data = re.sub(rb'<dimension ref="[^"]*"/>', b'<dimension ref="A1"/>', data)
+            zo.writestr(item, data)
+    assert [c['utr'] for c in readers.read_bank(str(out), 'ICICI')] == ['501000000001', '501000000002']
 
 
 def test_repeated_non_upi_credits_are_all_kept_and_an_overlapping_day_is_not_added_twice(tmp_path, people):
