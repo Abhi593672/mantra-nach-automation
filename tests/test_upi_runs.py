@@ -394,10 +394,14 @@ def test_bank_master_one_draft_at_a_time_and_exceptions_carry_forward(tmp_path, 
     upi.send(rid, 'ops@m.in')
     upi.approve(rid, 'chk@m.in')
     st = {r['utr']: r for r in upi.master.rows_for_screen()}
-    assert st['501000000001']['status'] == upi.Credit.UPLOADED and st['501000000001']['lan'] == 'MCL19990000000011'
+    assert st['501000000001']['status'] == upi.Credit.APPROVED and st['501000000001']['lan'] == 'MCL19990000000011'
+    assert st['501000000001']['note'] == 'LAN chosen by ops@m.in'       # not the old exception reason
     assert st['700000000020']['status'] == upi.Credit.OPEN and st['700000000020']['run_id'] == rid  # carried forward
     c = upi.master.counts()
     assert (c['open'], c['carried']) == (2, 1)
+    upi.file_downloaded(rid, 'ops@m.in', 'AllCloud upload file')
+    upi.mark_uploaded(rid, 'ops@m.in')
+    assert {r['utr']: r for r in upi.master.rows_for_screen()}['501000000001']['status'] == upi.Credit.UPLOADED
     rid2 = upi.start_run('ops@m.in')
     assert rid2 != rid
     sm = upi.match(rid2, 'ops@m.in')
