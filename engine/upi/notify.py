@@ -105,7 +105,7 @@ def done(run: dict, maker: str) -> None:
 def whatsapp_unlinked(by: str) -> None:
     _send(mail.admin_emails(), 'Action needed: WhatsApp is not linked to the portal', 'WhatsApp is not linked', [
         'The portal could not open WhatsApp with the linked company number, so WhatsApp payments cannot be downloaded.',
-        'Open <b>Administration → WhatsApp link</b> and link the number again by scanning the QR code with the company phone. '
+        'Open <b>UPI reconciliation → WhatsApp link</b> and link the number again by scanning the QR code with the company phone. '
         'Meanwhile, Operations can upload the group\'s chat export (ZIP).',
     ], by, '', 'upi.whatsapp')
 

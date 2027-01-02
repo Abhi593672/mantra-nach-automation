@@ -67,7 +67,7 @@ def render(user, role, go):
 def _whatsapp_line():
     info = upi.whatsapp.linked_info()
     if not info['linked_at']:
-        ui.banner('WhatsApp is not linked yet. An Admin links the company number on <b>Administration → WhatsApp link</b>. '
+        ui.banner('WhatsApp is not linked yet. An Admin links the company number on <b>UPI reconciliation → WhatsApp link</b>. '
                   'Until then, payments can be added from the group\'s chat export (ZIP).', 'none')
     elif info['health'] == 'unlinked':
         ui.banner('WhatsApp is <b>not linked any more</b>. An Admin must link it again on <b>WhatsApp link</b>.', 'bad')

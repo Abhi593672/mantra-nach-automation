@@ -25,7 +25,7 @@ PAGES = [
     'Admin · Roles',
     'Admin · Settings',
     'Admin · Log',
-    'Admin · WhatsApp',
+    'UPI · WhatsApp',
 ]
 
 
@@ -113,7 +113,7 @@ def test_pages_with_a_result_in_each_state(tmp_path, monkeypatch):
         ('Checker', 'chk@m.in', 'UPI · Approvals', None, 'Your decision'),
         ('Checker', 'chk@m.in', 'UPI · Run', pending, 'Your decision'),
         ('Accounts', 'acc@m.in', 'UPI · New Run', None, 'Bank statement'),
-        ('Admin', 'admin', 'Admin · WhatsApp', None, 'Number and groups'),
+        ('Admin', 'admin', 'UPI · WhatsApp', None, 'Number and groups'),
         ('Operations', 'ops@m.in', 'home', None, 'UPI result'),
     ]:
         from streamlit.testing.v1 import AppTest

@@ -6,17 +6,18 @@
     new_run       New reconciliation: bank statement → Due Reports + LMS → WhatsApp payments → match → fix → send
     approvals     UPI approvals: the Checker approves, sends back or rejects
     agents        Agent list: WhatsApp sender → Collection Executive
-    whatsapp_link Administration → WhatsApp link (drawn from screens/admin.py)
+    whatsapp_link WhatsApp link: QR, groups, link check (Admin, and any role given 'admin.whatsapp')
     common        small helpers shared by these screens
 """
 import streamlit as st
 
 import ui
 
-from . import agents, approvals, home, new_run, run_detail, runs_list
+from . import agents, approvals, home, new_run, run_detail, runs_list, whatsapp_link
 from .common import show_flash
 
-HOME, RUNS, RUN, NEW, APPROVALS, AGENTS = 'UPI · Home', 'UPI · Runs', 'UPI · Run', 'UPI · New Run', 'UPI · Approvals', 'UPI · Agents'
+HOME, RUNS, RUN, NEW, APPROVALS, AGENTS, WHATSAPP = ('UPI · Home', 'UPI · Runs', 'UPI · Run', 'UPI · New Run', 'UPI · Approvals',
+                                                   'UPI · Agents', 'UPI · WhatsApp')
 SCREENS = {
     HOME: ('UPI home', 'What is waiting for you, find any payment, and the latest results.', home.render),
     RUNS: ('All UPI results', 'Every result with its credit dates, numbers and status. Click a row to open it.', runs_list.render),
@@ -26,6 +27,9 @@ SCREENS = {
     APPROVALS: ('UPI approvals', 'Check what goes to AllCloud, then approve, send back or reject. The person who sent a result '
                                  'cannot decide on it.', approvals.render),
     AGENTS: ('Agent list', 'Which Collection Executive each WhatsApp sender is.', agents.render),
+    WHATSAPP: ('WhatsApp link', 'The company WhatsApp number the portal reads payment screenshots from. The portal only reads the '
+                                'collection group, when someone clicks "Download WhatsApp payments". It never sends.',
+               lambda user, role, go: whatsapp_link.render(user, role)),
 }
 ACTIONS = {NEW: new_run.top_action}
 

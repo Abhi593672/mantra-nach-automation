@@ -360,7 +360,7 @@ def test_screenshots_are_encrypted_and_deleted_after_the_keep_period(tmp_path, f
 
 def test_upi_permissions_and_roles():
     db.init()
-    for page in ('UPI · Home', 'UPI · Runs', 'UPI · New Run', 'UPI · Approvals', 'UPI · Agents', 'Admin · WhatsApp'):
+    for page in ('UPI · Home', 'UPI · Runs', 'UPI · New Run', 'UPI · Approvals', 'UPI · Agents', 'UPI · WhatsApp'):
         assert page in access.PAGES
     assert access.can('Accounts', 'upi.bank') and not access.can('Accounts', 'upi.run.create')
     assert access.can('Operations', 'upi.run.create') and not access.can('Operations', 'upi.run.approve')
@@ -393,3 +393,14 @@ def test_zip_keeps_screenshots_sent_in_the_same_minute(tmp_path, fake_ocr):
         for i in range(3):
             f.writestr(f'IMG-{i}.jpg', screenshot(f'50100000001{i}', 1000 + i))
     assert whatsapp.import_zip(str(z), 'G', 'ops')['new_screenshots'] == 3
+
+
+def test_whatsapp_link_can_be_given_to_operations_by_role():
+    db.init()
+    assert access.can_open('Admin', 'UPI · WhatsApp') and not access.can_open('Operations', 'UPI · WhatsApp')
+    perms = sorted(access.perms_of('Operations') | {'admin.whatsapp'})
+    access.save_role('Operations', perms, 'Prepares results; links WhatsApp', 'admin', old_name='Operations')
+    assert access.can_open('Operations', 'UPI · WhatsApp')
+    from screens.navigation import OLD_PAGES
+
+    assert OLD_PAGES['Admin · WhatsApp'] == 'UPI · WhatsApp'  # old links and saved sign-ins open the new place

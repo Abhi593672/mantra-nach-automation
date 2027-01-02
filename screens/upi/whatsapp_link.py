@@ -1,4 +1,4 @@
-"""Administration → WhatsApp link: link the company number by QR, set the collection group(s), check the link,
+"""UPI reconciliation → WhatsApp link: link the company number by QR, set the collection group(s), check the link,
 and how long screenshots are kept."""
 import time
 
@@ -12,8 +12,6 @@ from .common import when, who
 
 
 def render(user, role):
-    ui.header('Administration', 'WhatsApp link', 'The company WhatsApp number the portal reads payment screenshots from. '
-              'The portal only reads the collection group, when someone clicks "Download WhatsApp payments". It never sends.')
     info = upi.whatsapp.linked_info()
     err = st.session_state.pop('wa_error', None)
     if err:

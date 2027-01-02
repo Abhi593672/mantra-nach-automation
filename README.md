@@ -142,7 +142,7 @@ finds the LAN, and makes the AllCloud file (FinancePayments). Hidden until Admin
   **Exceptions** (choose the LAN from the ranked suggestions, type it, or leave the credit out with a reason); **Send for approval**.
   After approval: download the AllCloud file, upload it, **Mark as uploaded**.
 - **Checker:** *UPI approvals*: sees exactly what goes to AllCloud and every LAN chosen by hand; approves, sends back or rejects.
-- **Admin:** *Administration → WhatsApp link*: links the company number by QR (once), sets the group name(s), keep days.
+- **Admin:** *UPI reconciliation → WhatsApp link*: links the company number by QR (once), sets the group name(s), keep days.
 
 **Matching rules** (`engine/upi/matching.py`, points in `engine/upi/rules.py`): a UTR already in LMS or already uploaded by the
 portal → nothing to do. Screenshot ↔ credit by UTR (+ amount); a cut-off UTR only by amount + date + time when exactly one credit fits.
@@ -166,7 +166,7 @@ ZIP to `sample_data/upi/` (upload the ZIP under *WhatsApp payments → chat expo
 ```
 app.py                  web app: sign-in, menu, Dashboard, routing
 ui.py                   Mantra Capital look (brand colours, cards, banners, timeline)
-screens/nach/           NACH screens                screens/upi/   UPI screens (+ Administration → WhatsApp link)
+screens/nach/           NACH screens                screens/upi/   UPI screens (+ UPI reconciliation → WhatsApp link)
 screens/admin.py        Members, Roles & permissions, Settings, Activity log
 engine/db.py            storage (SQLite or PostgreSQL), users, audit log, stored files
 engine/nach/            NACH package (see A5)       engine/upi/    UPI package (see above)
