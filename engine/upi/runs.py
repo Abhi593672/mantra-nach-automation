@@ -208,7 +208,7 @@ def match(rid: str, user: str, step=None) -> dict:
     a = (datetime.strptime(run['period_from'], '%Y-%m-%d') - timedelta(days=1)).strftime('%Y-%m-%d')
     b = (datetime.strptime(run['period_to'], '%Y-%m-%d') + timedelta(days=1)).strftime('%Y-%m-%d')
     say('Pairing the WhatsApp screenshots with LANs…')
-    shots, msgs = whatsapp.screenshots(a, b), whatsapp.messages(a, b)
+    shots, msgs = _shots_for(a, b)
     uploaded = {r['utr']: r['run_id'] for r in db.rows('SELECT utr, run_id FROM upi.uploaded')}
     ag = agents.lookup()
     agent_of = {s['sender']: ag.get(agents.key(s['sender']), '') for s in shots}
@@ -236,6 +236,26 @@ def match(rid: str, user: str, step=None) -> dict:
     db.audit(user, rid, 'UPI result matched', {k: v for k, v in sm.items() if '₹' not in k})
     _changed()
     return sm
+
+
+LATE_DAYS = 45     # screenshots posted up to this many days after the period still count, if they show a payment in it
+
+
+def _shots_for(a: str, b: str) -> tuple:
+    """The screenshots for a period: posted in it, or posted later (agents sometimes post days after paying) when the
+    screenshot's own date is in the period. Messages: from the period's start to the last screenshot used."""
+    late = (datetime.strptime(b, '%Y-%m-%d') + timedelta(days=LATE_DAYS)).strftime('%Y-%m-%d')
+    shots = [s for s in whatsapp.screenshots(a, late)
+             if s['ts'][:10] <= b or a <= ((s.get('ocr') or {}).get('date') or '') <= b]
+    last = max([b] + [s['ts'][:10] for s in shots])
+    return shots, whatsapp.messages(a, last)
+
+
+def run_screenshots(run: dict) -> list:
+    """The screenshots a run will use (for the screens' counts)."""
+    a = (datetime.strptime(run['period_from'], '%Y-%m-%d') - timedelta(days=1)).strftime('%Y-%m-%d')
+    b = (datetime.strptime(run['period_to'], '%Y-%m-%d') + timedelta(days=1)).strftime('%Y-%m-%d')
+    return _shots_for(a, b)[0]
 
 
 def _run_counts(run: dict, rows: list) -> dict:

@@ -46,7 +46,7 @@ def render(user, role, go):
         ui.banner(f"<b>Sent back:</b> {ui.esc(run['comment'])}", 'warn')
     refs = upi.latest_refs()
     ready_refs = all(refs.get(f'due_{p}') for p in upi.PRODUCTS) and refs['lms']
-    shots_n = len(upi.whatsapp.screenshots(*_window(run)))
+    shots_n = len(upi.run_screenshots(run))
     reached = 1 + bool(ready_refs) + bool(shots_n) + bool(run.get('rows')) + bool(run.get('rows') and not (run['summary'] or {}).get('Exceptions'))
     ui.progress_line(upi.run_label(run), STEPS, reached)
     _bank_box(run, user, role)
@@ -186,12 +186,14 @@ def _whatsapp_box(run, user, role, shots_n):
     a, b = _window(run)
     with st.container(border=True):
         st.markdown('**2 · WhatsApp payments**')
-        st.caption(f'Screenshots from {dmy(a)} to {dmy(b)} (one day around the bank credits): **{shots_n}** saved.')
+        st.caption(f'Screenshots for the credits from {dmy(a)} to {dmy(b)}: **{shots_n}** saved (screenshots posted '
+                   f'up to {upi.LATE_DAYS} days later count too, if they show a payment in this period).')
+        late = min(datetime.now(), datetime.strptime(b, '%Y-%m-%d') + timedelta(days=upi.LATE_DAYS))
         if not can(role, 'upi.whatsapp'):
             return
         c1, c2, c3 = st.columns([2, 2, 2], vertical_alignment='bottom')
         d1 = c1.date_input('From', value=datetime.strptime(a, '%Y-%m-%d'), format='DD-MM-YYYY', key='upi_wa_from')
-        d2 = c2.date_input('To', value=datetime.strptime(b, '%Y-%m-%d'), format='DD-MM-YYYY', key='upi_wa_to')
+        d2 = c2.date_input('To', value=max(late, datetime.strptime(b, '%Y-%m-%d')), format='DD-MM-YYYY', key='upi_wa_to')
         if c3.button('Download WhatsApp payments', type='primary', width='stretch', disabled=upi.whatsapp.busy(), key='upi_wa_go'):
             try:
                 upi.whatsapp.start_download(d1.strftime('%Y-%m-%d'), d2.strftime('%Y-%m-%d'), user)
