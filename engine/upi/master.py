@@ -141,7 +141,7 @@ def of_run(keys: list) -> list:
     return out
 
 
-OUTCOME = {Status.READY: Credit.UPLOADED, Status.UPLOADED: Credit.UPLOADED, Status.IN_LMS: Credit.IN_LMS,
+OUTCOME = {Status.READY: Credit.APPROVED, Status.UPLOADED: Credit.UPLOADED, Status.IN_LMS: Credit.IN_LMS,
            Status.LEFT_OUT: Credit.LEFT_OUT}
 
 
@@ -153,8 +153,15 @@ def settle(run_id: str, rows: list) -> None:
             if not k or r['status'] == Status.NOT_UPI:
                 continue
             st = OUTCOME.get(r['status'], Credit.OPEN)
+            why = r.get('how') if r['status'] in (Status.READY, Status.IN_LMS, Status.UPLOADED) else r.get('note')
             cx.execute('UPDATE upi.credits SET status=?, run_id=?, result=?, lan=?, note=?, updated_at=? WHERE ckey=?',
-                       (st, run_id, r['status'], r.get('lan') or '', (r.get('note') or r.get('how') or '')[:300], db.now(), k))
+                       (st, run_id, r['status'], r.get('lan') or '', (why or r.get('note') or r.get('how') or '')[:300], db.now(), k))
+
+
+def uploaded(run_id: str) -> None:
+    """Operations marked the run as uploaded into AllCloud: its approved credits are now uploaded."""
+    db.execute('UPDATE upi.credits SET status=?, updated_at=? WHERE run_id=? AND status=?',
+               (Credit.UPLOADED, db.now(), run_id, Credit.APPROVED))
 
 
 def release(run_id: str) -> None:

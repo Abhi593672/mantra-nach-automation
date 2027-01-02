@@ -282,7 +282,7 @@ def decide(rid: str, n: int, user: str, lan: str = '', leave: str = '') -> str:
             near = matching.near_typo(lan, due)
             raise UpiError(f'{lan} is not in the Due Report.' + (f' Did you mean {near[0]}?' if near else ''))
         decisions[str(n)] = {'lan': lan, 'by': user}
-        r.update(status=Status.READY, lan=lan, how=f'LAN chosen by {user}', product=due[lan]['product'],
+        r.update(status=Status.READY, lan=lan, how=f'LAN chosen by {user}', note='', product=due[lan]['product'],
                  customer=due[lan]['name'], decided_by=user)
         msg = f'Row {n}: {lan} ({due[lan]["name"]}).'
     else:
@@ -396,6 +396,7 @@ def mark_uploaded(rid: str, user: str) -> None:
     if not run.get('f1_dl'):
         raise UpiError('Download the AllCloud upload file first.')
     db.execute('UPDATE upi.runs SET status=?, uploaded_by=?, uploaded_at=? WHERE id=?', (RunStatus.UPLOADED, user, db.now(), rid))
+    master.uploaded(rid)
     db.audit(user, rid, 'UPI result marked as uploaded to AllCloud', '')
     _changed()
     notify.safely(notify.done, run, user)

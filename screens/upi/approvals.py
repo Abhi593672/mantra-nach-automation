@@ -35,7 +35,7 @@ def show(run, user):
     summary_cards(run['summary'])
     ready = [r for r in rows if r['status'] == upi.Status.READY]
     with st.container(border=True):
-        st.markdown(f"**For AllCloud · {len(ready)} credits · {inr(sum(r['amount'] for r in ready))}**")
+        st.markdown(f"**For AllCloud · {len(ready)} credit{'' if len(ready) == 1 else 's'} · {inr(sum(r['amount'] for r in ready))}**")
         st.caption('Exactly what Operations will upload into AllCloud after approval.')
         searchable_table(pd.DataFrame([{'LAN': r['lan'], 'Customer': r['customer'], 'Product': r['product'], 'Amount': inr(r['amount']),
                                         'Date': dmy(r['date']), 'UTR': r['utr'], 'How the LAN was found': r['how']} for r in ready]),

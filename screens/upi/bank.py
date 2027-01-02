@@ -9,7 +9,7 @@ from engine import upi
 
 from .common import can, dmy, inr, when, who
 
-STATUSES = [upi.Credit.OPEN, upi.Credit.IN_RUN, upi.Credit.UPLOADED, upi.Credit.IN_LMS, upi.Credit.LEFT_OUT, upi.Credit.NOT_UPI]
+STATUSES = [upi.Credit.OPEN, upi.Credit.IN_RUN, upi.Credit.APPROVED, upi.Credit.UPLOADED, upi.Credit.IN_LMS, upi.Credit.LEFT_OUT, upi.Credit.NOT_UPI]
 
 
 def banner():

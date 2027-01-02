@@ -53,7 +53,8 @@ FOR_ALLCLOUD = (Status.READY,)
 class Credit:
     OPEN = 'Open'                           # waiting for the next run (new, or an exception carried forward)
     IN_RUN = 'In a run'                     # taken by a run that is not approved yet
-    UPLOADED = 'Uploaded to AllCloud'       # sent to AllCloud by an approved run
+    APPROVED = 'Approved, for AllCloud'     # in an approved run; Operations has not marked it uploaded yet
+    UPLOADED = 'Uploaded to AllCloud'       # Operations marked the run as uploaded into AllCloud
     IN_LMS = 'Already in LMS'               # the agent had already entered it
     LEFT_OUT = 'Left out'                   # a person decided it does not go to AllCloud
     NOT_UPI = 'Not UPI (listed only)'       # YESF, NACH, PayU, login fees, other
