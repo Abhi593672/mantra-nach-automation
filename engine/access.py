@@ -51,7 +51,7 @@ CATALOG = [
         ('upi.files.download', 'Download a UPI result’s files (the AllCloud file only after approval)'),
     ]),
     ('New reconciliation', [
-        ('upi.bank', 'Upload bank statements (Accounts)'),
+        ('upi.bank', 'Upload bank statements to the bank master'),
         ('upi.inputs', 'Upload Due Reports and LMS reports'),
         ('upi.whatsapp', 'Download WhatsApp payments and upload a chat ZIP'),
         ('upi.run.create', 'Match, fix exceptions and send UPI results for approval; mark own results uploaded'),
@@ -85,7 +85,7 @@ PAGES = {
     'NACH · New Run': 'nach.new.view', 'NACH · Approvals': 'nach.approvals.view', 'NACH · Master Upload': 'nach.master.view',
     'UPI · Home': 'upi.home.view', 'UPI · Runs': 'upi.runs.view', 'UPI · Run': 'upi.runs.view',
     'UPI · New Run': ('upi.bank', 'upi.inputs', 'upi.whatsapp', 'upi.run.create'), 'UPI · Approvals': 'upi.approvals.view',
-    'UPI · Agents': 'upi.agents.view', 'UPI · WhatsApp': 'admin.whatsapp',
+    'UPI · Agents': 'upi.agents.view', 'UPI · WhatsApp': 'admin.whatsapp', 'UPI · Bank': 'upi.runs.view',
     'Admin · Members': 'admin.members', 'Admin · Roles': 'admin.roles', 'Admin · Settings': 'admin.settings',
     'Admin · Log': 'admin.log',
     'Admin': ('admin.members', 'admin.roles', 'admin.settings', 'admin.log'),   # the older single Admin page: any one of these
@@ -93,12 +93,15 @@ PAGES = {
 
 # UPI access of the starting roles (also added once to those roles in an existing database, see init)
 UPI_DEFAULTS = {
-    'Operations': ['upi.home.view', 'upi.runs.view', 'upi.files.download', 'upi.inputs', 'upi.whatsapp', 'upi.run.create',
-                   'upi.agents.view', 'upi.agents.edit'],
+    'Operations': ['upi.home.view', 'upi.runs.view', 'upi.files.download', 'upi.bank', 'upi.inputs', 'upi.whatsapp',
+                   'upi.run.create', 'upi.agents.view', 'upi.agents.edit'],
     'Checker': ['upi.home.view', 'upi.runs.view', 'upi.files.download', 'upi.approvals.view', 'upi.run.approve',
                 'upi.run.send_back', 'upi.run.reject', 'upi.agents.view'],
     'Accounts': ['upi.home.view', 'upi.runs.view', 'upi.files.download', 'upi.bank'],
 }
+
+UPI_SEED = '2'          # 2: Operations also uploads bank statements (the bank master)
+UPI_ADDED = {'2': {'Operations': ['upi.bank']}}   # what each later version adds to roles seeded before it
 
 # the roles the portal starts with: exactly the access they had before roles became editable
 DEFAULT_ROLES = {
@@ -121,21 +124,26 @@ def init() -> None:
     """Create the roles table. The first time only, fill it with the starting roles (Admin may delete them later)."""
     with db.conn() as c:
         c.execute('CREATE TABLE IF NOT EXISTS roles(name TEXT PRIMARY KEY, description TEXT, perms TEXT, updated_by TEXT, updated_at TEXT)')
-    upi_done = db.get_setting('upi_roles_seeded', '') == '1'
+    upi_seen = db.get_setting('upi_roles_seeded', '')
     if db.get_setting('roles_seeded', '') != '1':      # only the very first time: roles Admin deletes stay deleted
         if not db.one('SELECT 1 AS x FROM roles'):
             for name, (desc, perms) in DEFAULT_ROLES.items():
                 db.execute('INSERT INTO roles(name, description, perms, updated_by, updated_at) VALUES(?,?,?,?,?)',
                            (name, desc, json.dumps(perms), 'system', db.now()))
-        db.set_setting('upi_roles_seeded', '1', 'system')   # the starting roles above already have their UPI access
+        db.set_setting('upi_roles_seeded', UPI_SEED, 'system')   # the starting roles above already have their UPI access
         db.set_setting('roles_seeded', '1', 'system')
-    elif not upi_done:                                 # once, in a database made before UPI: the starting roles get UPI access
+    elif upi_seen != UPI_SEED:                         # once: the starting roles get the UPI access added since
+        add = dict(UPI_DEFAULTS) if not upi_seen else {}
+        for v, extra in UPI_ADDED.items():
+            if upi_seen and v > upi_seen:
+                for name, perms in extra.items():
+                    add[name] = add.get(name, []) + perms
         for r in db.rows('SELECT name, perms FROM roles'):
-            if r['name'] in UPI_DEFAULTS:
-                perms = sorted(set(json.loads(r['perms'] or '[]')) | set(UPI_DEFAULTS[r['name']]))
+            if r['name'] in add:
+                perms = sorted(set(json.loads(r['perms'] or '[]')) | set(add[r['name']]))
                 db.execute('UPDATE roles SET perms=? WHERE name=?', (json.dumps(perms), r['name']))
-                db.audit('system', '', 'Role changed', f"{r['name']}: UPI access added ({', '.join(UPI_DEFAULTS[r['name']])})")
-        db.set_setting('upi_roles_seeded', '1', 'system')
+                db.audit('system', '', 'Role changed', f"{r['name']}: UPI access added ({', '.join(add[r['name']])})")
+        db.set_setting('upi_roles_seeded', UPI_SEED, 'system')
     _cache.clear()
 
 

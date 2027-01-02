@@ -15,7 +15,7 @@ from .. import db
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS upi.runs(id TEXT PRIMARY KEY, at TEXT, by_user TEXT, status TEXT, maker TEXT, owner TEXT,
   checker TEXT, approved_at TEXT, comment TEXT, period_from TEXT, period_to TEXT, rows TEXT, shots TEXT, summary TEXT,
-  decisions TEXT, files TEXT, matched_at TEXT, matched_by TEXT, f1_dl INTEGER DEFAULT 0, uploaded_by TEXT, uploaded_at TEXT,
+  decisions TEXT, ckeys TEXT, files TEXT, matched_at TEXT, matched_by TEXT, f1_dl INTEGER DEFAULT 0, uploaded_by TEXT, uploaded_at TEXT,
   closed_by TEXT, closed_at TEXT);
 CREATE TABLE IF NOT EXISTS upi.bank_files(id TEXT PRIMARY KEY, run_id TEXT, bank TEXT, file TEXT, stored TEXT,
   fingerprint TEXT, by_user TEXT, at TEXT, n_rows INTEGER, n_upi INTEGER, period_from TEXT, period_to TEXT);
@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS upi.wa_images(img_id TEXT PRIMARY KEY, msg_id TEXT, g
 CREATE TABLE IF NOT EXISTS upi.payer_seen(utr TEXT PRIMARY KEY, vpa TEXT, lan TEXT, source TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS upi.uploaded(utr TEXT PRIMARY KEY, run_id TEXT, lan TEXT, amount REAL, date TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS upi.agents(phone TEXT PRIMARY KEY, name TEXT, executive TEXT, by_user TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS upi.credits(ckey TEXT PRIMARY KEY, bank TEXT, date TEXT, time TEXT, amount REAL, remark TEXT,
+  ref TEXT, kind TEXT, utr TEXT, vpa TEXT, payer TEXT, last4 TEXT, ops_lan TEXT, file_id TEXT, added_by TEXT, added_at TEXT,
+  status TEXT, run_id TEXT, runs INTEGER DEFAULT 0, result TEXT, lan TEXT, note TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS upi.wa_jobs(id TEXT PRIMARY KEY, kind TEXT, by_user TEXT, at TEXT, status TEXT, detail TEXT,
   finished_at TEXT)
 """
@@ -45,7 +48,21 @@ def init() -> None:
         if db.PG:
             c.execute('CREATE SCHEMA IF NOT EXISTS upi')
         c.executescript(SCHEMA)
+    _add_column('upi.runs', 'ckeys', 'TEXT')        # databases made before the bank master
     _ready = True
+
+
+def _add_column(table: str, col: str, kind: str) -> None:
+    try:
+        with db.conn() as c:
+            if db.PG:
+                c.execute(f'ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {kind}')
+            else:
+                schema, name = table.split('.')
+                if col not in [r[1] for r in c.execute(f'PRAGMA {schema}.table_info({name})').fetchall()]:
+                    c.execute(f'ALTER TABLE {table} ADD COLUMN {col} {kind}')
+    except Exception:
+        pass
 
 
 def folder(*parts: str) -> str:

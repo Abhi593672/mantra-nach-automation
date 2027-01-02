@@ -8,6 +8,7 @@ GROUPS = [
     ('ICICI NACH upload', [('NACH · Home', 'NACH home'), ('NACH · Runs', 'All results'), ('NACH · New Run', 'Upload ICICI file'),
                            ('NACH · Approvals', 'Approvals'), ('NACH · Master Upload', 'LAN master')]),
     ('UPI reconciliation', [('UPI · Home', 'UPI home'), ('UPI · Runs', 'All UPI results'), ('UPI · New Run', 'New reconciliation'),
+                            ('UPI · Bank', 'Bank master'),
                             ('UPI · Approvals', 'UPI approvals'), ('UPI · Agents', 'Agent list'), ('UPI · WhatsApp', 'WhatsApp link')]),
     ('Administration', [('Admin · Members', 'Members'), ('Admin · Roles', 'Roles & permissions'), ('Admin · Settings', 'Settings'),
                         ('Admin · Log', 'Activity log')]),
@@ -21,7 +22,7 @@ ICONS = {   # Material icons shown before each menu item (and alone when the men
     'home': 'space_dashboard', 'NACH · Home': 'grid_view', 'NACH · Runs': 'list_alt', 'NACH · New Run': 'upload_file',
     'NACH · Approvals': 'fact_check', 'NACH · Master Upload': 'database',
     'UPI · Home': 'payments', 'UPI · Runs': 'list_alt', 'UPI · New Run': 'join_inner', 'UPI · Approvals': 'fact_check',
-    'UPI · Agents': 'badge', 'UPI · WhatsApp': 'qr_code_2',
+    'UPI · Agents': 'badge', 'UPI · WhatsApp': 'qr_code_2', 'UPI · Bank': 'account_balance',
     'Admin · Members': 'group', 'Admin · Roles': 'admin_panel_settings', 'Admin · Settings': 'settings',
     'Admin · Log': 'receipt_long',
 }

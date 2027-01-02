@@ -290,6 +290,7 @@ CREATE TABLE IF NOT EXISTS upi.runs (
   shots TEXT,
   summary TEXT,
   decisions TEXT,
+  ckeys TEXT,
   files TEXT,
   matched_at TEXT,
   matched_by TEXT,
@@ -300,7 +301,7 @@ CREATE TABLE IF NOT EXISTS upi.runs (
   closed_at TEXT
 );
 
--- bank statements uploaded for a result (the file itself is in stored_files)
+-- bank statements uploaded to the bank master (the file itself is in stored_files)
 CREATE TABLE IF NOT EXISTS upi.bank_files (
   id TEXT PRIMARY KEY,
   run_id TEXT,
@@ -388,6 +389,33 @@ CREATE TABLE IF NOT EXISTS upi.agents (
   at TEXT
 );
 
+-- the bank master: every credit of every statement once (UPI credits keyed by UTR), its status and its last run
+CREATE TABLE IF NOT EXISTS upi.credits (
+  ckey TEXT PRIMARY KEY,
+  bank TEXT,
+  date TEXT,
+  time TEXT,
+  amount REAL,
+  remark TEXT,
+  ref TEXT,
+  kind TEXT,
+  utr TEXT,
+  vpa TEXT,
+  payer TEXT,
+  last4 TEXT,
+  ops_lan TEXT,
+  file_id TEXT,
+  added_by TEXT,
+  added_at TEXT,
+  status TEXT,
+  run_id TEXT,
+  runs INTEGER DEFAULT 0,
+  result TEXT,
+  lan TEXT,
+  note TEXT,
+  updated_at TEXT
+);
+
 -- WhatsApp tasks (link, download, daily check) and how they ended
 CREATE TABLE IF NOT EXISTS upi.wa_jobs (
   id TEXT PRIMARY KEY,
@@ -415,14 +443,14 @@ ON CONFLICT (name) DO NOTHING;
 
 INSERT INTO roles (name, description, perms, updated_by, updated_at)
 VALUES ('Operations', 'Prepares NACH results and marks them uploaded to AllCloud.',
-  '["nach.home.view", "nach.runs.view", "nach.files.download", "nach.zip.download", "nach.new.view", "nach.run.create", "nach.run.send", "nach.run.mark_uploaded", "nach.master.view", "nach.master.edit", "upi.home.view", "upi.runs.view", "upi.files.download", "upi.inputs", "upi.whatsapp", "upi.run.create", "upi.agents.view", "upi.agents.edit"]',
+  '["nach.home.view", "nach.runs.view", "nach.files.download", "nach.zip.download", "nach.new.view", "nach.run.create", "nach.run.send", "nach.run.mark_uploaded", "nach.master.view", "nach.master.edit", "upi.home.view", "upi.runs.view", "upi.files.download", "upi.bank", "upi.inputs", "upi.whatsapp", "upi.run.create", "upi.agents.view", "upi.agents.edit"]',
   'system', to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
 ON CONFLICT (name) DO NOTHING;
 
 -- tells the portal the starting roles are in place (roles Admin deletes later stay deleted)
 INSERT INTO settings (key, value, by_user, at) VALUES ('roles_seeded', '1', 'system', to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
 ON CONFLICT (key) DO NOTHING;
-INSERT INTO settings (key, value, by_user, at) VALUES ('upi_roles_seeded', '1', 'system', to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
+INSERT INTO settings (key, value, by_user, at) VALUES ('upi_roles_seeded', '2', 'system', to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))
 ON CONFLICT (key) DO NOTHING;
 
 COMMIT;

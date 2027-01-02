@@ -134,10 +134,18 @@ tests/         one test per rule of the process document (made-up data only)
 Matches every UPI credit of the bank statement with the payment screenshots agents post in the WhatsApp collection group,
 finds the LAN, and makes the AllCloud file (FinancePayments). Hidden until Admin switches it on (Settings).
 
+**Bank master and runs.** Every day the ICICI (and AU) statement is uploaded exactly as downloaded (*New reconciliation* →
+**Bank statement**, Operations or Accounts). Its credits are added to the **bank master** (*UPI reconciliation → Bank master*):
+each credit once (UPI credits by UTR), so an overlapping statement adds only the new credits and the same file twice is refused.
+**Start reconciliation** makes a run with its own ID (`UR-YYYYMMDD-NNN`) that takes every **open** credit. Several runs a day are
+allowed, but only one draft at a time; credits in an open run are locked to it. After approval each credit gets its outcome
+(Uploaded to AllCloud, Already in LMS, Left out); an **exception goes back to open and comes into the next run by itself**, and after
+30 days it is flagged "Old". A rejected or deleted run gives its credits back. The Bank master page filters by status, date, UTR,
+LAN or run and downloads as Excel.
+
 **Who does what**
-- **Accounts:** *New reconciliation* → **Bank statement**: the ICICI (and AU) statement exactly as downloaded. A draft starts and
-  Operations is emailed.
-- **Operations:** keeps the **Due Reports** (SBL `_BL`, SGL `_VL`) and the latest **LMS collection report** up to date; clicks
+- **Operations / Accounts:** upload the bank statement daily (Operations is emailed when new UPI credits arrive).
+- **Operations:** clicks **Start reconciliation**; keeps the **Due Reports** (SBL `_BL`, SGL `_VL`) and the latest **LMS collection report** up to date; clicks
   **Download WhatsApp payments** (the portal's own WhatsApp Web bot reads the group for the dates, read only); **Match**; fixes the
   **Exceptions** (choose the LAN from the ranked suggestions, type it, or leave the credit out with a reason); **Send for approval**.
   After approval: download the AllCloud file, upload it, **Mark as uploaded**.
@@ -158,7 +166,7 @@ Exception File.
 **Try it with dummy data:** `python tools/make_upi_sample.py` writes Due Reports, an LMS report, a bank statement and a WhatsApp chat
 ZIP to `sample_data/upi/` (upload the ZIP under *WhatsApp payments → chat export*).
 
-**Code:** `engine/upi/` (readers, ocr, whatsapp + `wa_collect.js`, matching, outputs, runs, notify, agents, images, daily) and
+**Code:** `engine/upi/` (readers, ocr, whatsapp + `wa_collect.js`, matching, outputs, master, runs, notify, agents, images, daily) and
 `screens/upi/`; tables in the PostgreSQL schema `upi`. Tests: `tests/test_upi_*.py`.
 
 ## Project layout

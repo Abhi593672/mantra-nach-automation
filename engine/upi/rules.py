@@ -48,6 +48,19 @@ class Status:
 
 FOR_ALLCLOUD = (Status.READY,)
 
+
+# ---------------------------------------------------------------- one credit's place in the bank master
+class Credit:
+    OPEN = 'Open'                           # waiting for the next run (new, or an exception carried forward)
+    IN_RUN = 'In a run'                     # taken by a run that is not approved yet
+    UPLOADED = 'Uploaded to AllCloud'       # sent to AllCloud by an approved run
+    IN_LMS = 'Already in LMS'               # the agent had already entered it
+    LEFT_OUT = 'Left out'                   # a person decided it does not go to AllCloud
+    NOT_UPI = 'Not UPI (listed only)'       # YESF, NACH, PayU, login fees, other
+
+
+OLD_DAYS = 30               # an open exception older than this many days is flagged "old"
+
 # a screenshot that is not used for a credit, and why
 class Shot:
     USED = 'Matched to a credit'
